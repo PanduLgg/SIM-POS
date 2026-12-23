@@ -1,0 +1,66 @@
+@import "tailwindcss";
+
+:root {
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  color: #0F172A;
+  background-color: #F8FAFC;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background-color: #FFFDF5;
+  color: #0F172A;
+  font-family: inherit;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Ensure tabular numerals for clean alignment across numbers, currencies, and timestamps */
+.tabular-nums,
+table,
+.kpi-number,
+.price-tag {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Print styling for POS thermal receipts (58mm default / 80mm) & shopping list */
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  #thermal-receipt-print,
+  #thermal-receipt-print *,
+  #shopping-list-print,
+  #shopping-list-print * {
+    visibility: visible;
+  }
+  #thermal-receipt-print {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 58mm !important;
+    padding: 3mm !important;
+    background: white !important;
+    color: black !important;
+    font-family: monospace !important;
+    font-size: 11px !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+  #thermal-receipt-print[data-paper="80mm"] {
+    width: 80mm !important;
+    padding: 5mm !important;
+    font-size: 12px !important;
+  }
+  #shopping-list-print {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100% !important;
+    padding: 12mm !important;
+    background: white !important;
+    color: black !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+}

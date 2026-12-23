@@ -1,0 +1,461 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (SIM-POS Warung Sembako RM)
+// ===============================================================
+//
+// Collection: pengguna/{penggunaId}
+// Document ID: Firebase Auth UID (alphanumeric, _, -, 1..128 chars)
+// Fields:
+//   - idPengguna: string (required, 1..128, immutable, matches doc ID)
+//   - nama: string (required, 1..128)
+//   - username: string (required, 1..64)
+//   - role: string (required, enum: 'pemilik' | 'kasir')
+//   - passwordHash: string (optional, 0..128)
+//   - email: string (optional, valid email format, <= 128)
+//
+// Collection: barang/{barangId}
+// Document ID: Product ID (alphanumeric, _, -, 1..128 chars)
+// Fields:
+//   - idBarang: string (required, 1..128, immutable, matches doc ID)
+//   - idKategori: string (required, 1..128)
+//   - kodeBarang: string (required, 1..64)
+//   - namaBarang: string (required, 1..128)
+//   - satuan: string (required, 1..32)
+//   - hargaBeli: number (required, >= 0)
+//   - hargaJual: number (required, >= 0)
+//   - stok: number (required, >= 0)
+//   - batasStokMinimum: number (required, >= 0)
+//   - Compatibility aliases (optional): id, name, category, costPrice,
+//     sellPrice, stock, minStock, unit, barcode, expDate
+//
+// Collection: kategori/{kategoriId}
+// Document ID: Category ID (alphanumeric, _, -, 1..128 chars)
+// Fields:
+//   - idKategori: string (required, 1..128, immutable, matches doc ID)
+//   - namaKategori: string (required, 1..64)
+//
+// Collection: transaksi/{transaksiId}  (IMMUTABLE after create)
+// Document ID: Transaction ID (alphanumeric, _, -, 1..128 chars)
+// Fields:
+//   - idTransaksi: string (required, 1..128, matches doc ID)
+//   - invoiceNo: string (required, 1..64)
+//   - idPengguna: string (required, 1..128)
+//   - tanggalTransaksi: string (required, 1..64)
+//   - totalHarga: number (required, >= 0)
+//   - totalCost: number (required, >= 0)
+//   - profit: number (required)
+//   - metodePembayaran: string (required, enum: 'TUNAI' | 'KASBON')
+//   - jumlahBayar: number (required, >= 0)
+//   - kembalian: number (required, >= 0)
+//   - details: list (required, non-empty, 1..200 map items)
+//   - Optional/alias fields: customerName, namaPelanggan, customerId (nullable),
+//     customerPhone (nullable), idPelanggan (nullable), id, date, items,
+//     totalAmount, paymentMethod, cashReceived, change
+//
+// Collection: kasbon/{kasbonId}
+// Document ID: Kasbon ID (alphanumeric, _, -, 1..128 chars)
+// Fields:
+//   - idKasbon: string (required, 1..128, immutable, matches doc ID)
+//   - idPelanggan: string (required, 1..128, immutable)
+//   - namaPelanggan: string (required, 1..128)
+//   - tanggalKasbon: string (required, 1..64)
+//   - jumlahKasbon: number (required, > 0)
+//   - sisaPiutang: number (required, >= 0 && <= jumlahKasbon)
+//   - status: string (required, enum: 'BELUM_LUNAS' | 'LUNAS')
+//   - Optional/alias fields: idTransaksi, riwayatPembayaran (list <= 200),
+//     id, customerName, phone, address, itemsSummary, totalDebt,
+//     createdAt, dueDate, settledAt, transactionId
+//
+// Collection: pelanggan/{pelangganId}
+// Document ID: Customer ID (alphanumeric, _, -, 1..128 chars)
+// Fields:
+//   - idPelanggan: string (required, 1..128, immutable, matches doc ID)
+//   - namaPelanggan: string (required, 1..128)
+//   - noHP: string (required, 0..32)
+//   - alamat: string (optional, 0..256)
+//
+// Collection: system_meta/{metaId}
+// Document ID: Metadata key (e.g. 'seeded')
+// Fields:
+//   - seeded: bool (required)
+//   - seededAt: string (optional, 0..64)
+//   - restoredAt: string (optional, 0..64)
+//   - appVersion: string (optional, 0..32)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Global Safety Net (Default Deny)
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Authentication & RBAC Helper Functions
+    // ===============================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAuthenticated() {
+      return isSignedIn();
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasPenggunaDoc() {
+      return exists(/databases/$(database)/documents/pengguna/$(request.auth.uid));
+    }
+
+    function penggunaRole() {
+      return get(/databases/$(database)/documents/pengguna/$(request.auth.uid)).data.role;
+    }
+
+    function isPemilik() {
+      return isSignedIn() && hasPenggunaDoc() && penggunaRole() == 'pemilik';
+    }
+
+    function isKasir() {
+      return isSignedIn() && hasPenggunaDoc() && penggunaRole() == 'kasir';
+    }
+
+    function isStaff() {
+      return isPemilik() || isKasir();
+    }
+
+    // ===============================================================
+    // Core Data & Type Validation Helpers
+    // ===============================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isNumber(val) {
+      return val is int || val is float;
+    }
+
+    function isNonNegNumber(val) {
+      return isNumber(val) && val >= 0;
+    }
+
+    function isPosNumber(val) {
+      return isNumber(val) && val > 0;
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalBoundedString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNullableBoundedString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNonNegNumber(data, field) {
+      return !(field in data) || isNonNegNumber(data[field]);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 128 &&
+        email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !incoming().diff(existing()).affectedKeys().hasAny(fields);
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidBarang(data) {
+      return hasRequiredFields(data, [
+          'idBarang', 'idKategori', 'kodeBarang', 'namaBarang',
+          'satuan', 'hargaBeli', 'hargaJual', 'stok', 'batasStokMinimum'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'idBarang', 'idKategori', 'kodeBarang', 'namaBarang',
+          'satuan', 'hargaBeli', 'hargaJual', 'stok', 'batasStokMinimum',
+          'id', 'name', 'category', 'costPrice', 'sellPrice',
+          'stock', 'minStock', 'unit', 'barcode', 'expDate'
+        ])
+        && isBoundedString(data.idBarang, 1, 128)
+        && isBoundedString(data.idKategori, 1, 128)
+        && isBoundedString(data.kodeBarang, 1, 64)
+        && isBoundedString(data.namaBarang, 1, 128)
+        && isBoundedString(data.satuan, 1, 32)
+        && isNonNegNumber(data.hargaBeli)
+        && isNonNegNumber(data.hargaJual)
+        && isNonNegNumber(data.stok)
+        && isNonNegNumber(data.batasStokMinimum)
+        // Optional UI compatibility aliases
+        && isOptionalBoundedString(data, 'id', 128)
+        && isOptionalBoundedString(data, 'name', 128)
+        && isOptionalBoundedString(data, 'category', 64)
+        && isOptionalNonNegNumber(data, 'costPrice')
+        && isOptionalNonNegNumber(data, 'sellPrice')
+        && isOptionalNonNegNumber(data, 'stock')
+        && isOptionalNonNegNumber(data, 'minStock')
+        && isOptionalBoundedString(data, 'unit', 32)
+        && isOptionalBoundedString(data, 'barcode', 64)
+        && isOptionalBoundedString(data, 'expDate', 64);
+    }
+
+    function isValidKasirStockDecrement() {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['stok', 'stock'])
+        && isValidBarang(incoming())
+        && isNonNegNumber(incoming().stok)
+        && isNonNegNumber(existing().stok)
+        && incoming().stok <= existing().stok
+        && ('stock' in incoming())
+        && incoming().stock == incoming().stok;
+    }
+
+    function isValidKategori(data) {
+      return hasRequiredFields(data, ['idKategori', 'namaKategori'])
+        && hasOnlyAllowedFields(data, ['idKategori', 'namaKategori'])
+        && isBoundedString(data.idKategori, 1, 128)
+        && isBoundedString(data.namaKategori, 1, 64);
+    }
+
+    function isValidTransaksi(data) {
+      return hasRequiredFields(data, [
+          'idTransaksi', 'invoiceNo', 'idPengguna', 'tanggalTransaksi',
+          'totalHarga', 'totalCost', 'profit', 'metodePembayaran',
+          'jumlahBayar', 'kembalian', 'details'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'idTransaksi', 'invoiceNo', 'idPengguna', 'tanggalTransaksi',
+          'totalHarga', 'totalCost', 'profit', 'metodePembayaran',
+          'jumlahBayar', 'kembalian', 'details',
+          'customerName', 'namaPelanggan', 'customerId', 'customerPhone',
+          'idPelanggan', 'id', 'date', 'items', 'totalAmount',
+          'paymentMethod', 'cashReceived', 'change'
+        ])
+        && isBoundedString(data.idTransaksi, 1, 128)
+        && isBoundedString(data.invoiceNo, 1, 64)
+        && isBoundedString(data.idPengguna, 1, 128)
+        && isBoundedString(data.tanggalTransaksi, 1, 64)
+        && isNonNegNumber(data.totalHarga)
+        && isNonNegNumber(data.totalCost)
+        && isNumber(data.profit)
+        && data.metodePembayaran in ['TUNAI', 'KASBON']
+        && isNonNegNumber(data.jumlahBayar)
+        && isNonNegNumber(data.kembalian)
+        && data.details is list
+        && data.details.size() > 0
+        && data.details.size() <= 200
+        && data.details[0] is map
+        // Optional & compatibility fields
+        && isOptionalBoundedString(data, 'customerName', 128)
+        && isOptionalBoundedString(data, 'namaPelanggan', 128)
+        && isOptionalNullableBoundedString(data, 'customerId', 128)
+        && isOptionalNullableBoundedString(data, 'customerPhone', 32)
+        && isOptionalNullableBoundedString(data, 'idPelanggan', 128)
+        && isOptionalBoundedString(data, 'id', 128)
+        && isOptionalBoundedString(data, 'date', 64)
+        && (!('items' in data) || (data.items is list && data.items.size() <= 200))
+        && isOptionalNonNegNumber(data, 'totalAmount')
+        && (!('paymentMethod' in data) || data.paymentMethod in ['TUNAI', 'KASBON'])
+        && isOptionalNonNegNumber(data, 'cashReceived')
+        && isOptionalNonNegNumber(data, 'change');
+    }
+
+    function isValidKasbon(data) {
+      return hasRequiredFields(data, [
+          'idKasbon', 'idPelanggan', 'namaPelanggan', 'tanggalKasbon',
+          'jumlahKasbon', 'sisaPiutang', 'status'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'idKasbon', 'idPelanggan', 'namaPelanggan', 'idTransaksi',
+          'tanggalKasbon', 'jumlahKasbon', 'sisaPiutang', 'status',
+          'riwayatPembayaran', 'id', 'customerName', 'phone', 'address',
+          'itemsSummary', 'totalDebt', 'createdAt', 'dueDate',
+          'settledAt', 'transactionId'
+        ])
+        && isBoundedString(data.idKasbon, 1, 128)
+        && isBoundedString(data.idPelanggan, 1, 128)
+        && isBoundedString(data.namaPelanggan, 1, 128)
+        && isBoundedString(data.tanggalKasbon, 1, 64)
+        && isPosNumber(data.jumlahKasbon)
+        && isNonNegNumber(data.sisaPiutang)
+        && data.sisaPiutang <= data.jumlahKasbon
+        && data.status in ['BELUM_LUNAS', 'LUNAS']
+        // Optional & compatibility fields
+        && isOptionalBoundedString(data, 'idTransaksi', 128)
+        && (!('riwayatPembayaran' in data) || (data.riwayatPembayaran is list && data.riwayatPembayaran.size() <= 200))
+        && isOptionalBoundedString(data, 'id', 128)
+        && isOptionalBoundedString(data, 'customerName', 128)
+        && isOptionalBoundedString(data, 'phone', 32)
+        && isOptionalBoundedString(data, 'address', 256)
+        && isOptionalBoundedString(data, 'itemsSummary', 500)
+        && isOptionalNonNegNumber(data, 'totalDebt')
+        && isOptionalBoundedString(data, 'createdAt', 64)
+        && isOptionalBoundedString(data, 'dueDate', 64)
+        && isOptionalBoundedString(data, 'settledAt', 64)
+        && isOptionalBoundedString(data, 'transactionId', 128);
+    }
+
+    function isValidPelanggan(data) {
+      return hasRequiredFields(data, ['idPelanggan', 'namaPelanggan', 'noHP'])
+        && hasOnlyAllowedFields(data, ['idPelanggan', 'namaPelanggan', 'noHP', 'alamat'])
+        && isBoundedString(data.idPelanggan, 1, 128)
+        && isBoundedString(data.namaPelanggan, 1, 128)
+        && isBoundedString(data.noHP, 0, 32)
+        && isOptionalBoundedString(data, 'alamat', 256);
+    }
+
+    function isValidPengguna(data) {
+      return hasRequiredFields(data, ['idPengguna', 'nama', 'username', 'role'])
+        && hasOnlyAllowedFields(data, ['idPengguna', 'nama', 'username', 'passwordHash', 'role', 'email'])
+        && isBoundedString(data.idPengguna, 1, 128)
+        && isBoundedString(data.nama, 1, 128)
+        && isBoundedString(data.username, 1, 64)
+        && data.role in ['pemilik', 'kasir']
+        && isOptionalBoundedString(data, 'passwordHash', 128)
+        && (!('email' in data) || isValidEmail(data.email));
+    }
+
+    function isValidSystemMeta(data) {
+      return hasRequiredFields(data, ['seeded'])
+        && hasOnlyAllowedFields(data, ['seeded', 'seededAt', 'restoredAt', 'appVersion'])
+        && data.seeded is bool
+        && isOptionalBoundedString(data, 'seededAt', 64)
+        && isOptionalBoundedString(data, 'restoredAt', 64)
+        && isOptionalBoundedString(data, 'appVersion', 32);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Barang (Inventory / Products)
+    match /barang/{barangId} {
+      allow get, list: if isStaff();
+      allow create: if isPemilik()
+        && isValidId(barangId)
+        && isValidBarang(incoming())
+        && incoming().idBarang == barangId;
+      allow update: if isValidId(barangId)
+        && areImmutableFieldsUnchanged(['idBarang'])
+        && (
+          (isPemilik() && isValidBarang(incoming()))
+          || (isKasir() && isValidKasirStockDecrement())
+        );
+      allow delete: if isPemilik() && isValidId(barangId);
+    }
+
+    // Kategori (Product Categories)
+    match /kategori/{kategoriId} {
+      allow get, list: if isStaff();
+      allow create: if isPemilik()
+        && isValidId(kategoriId)
+        && isValidKategori(incoming())
+        && incoming().idKategori == kategoriId;
+      allow update: if isPemilik()
+        && isValidId(kategoriId)
+        && areImmutableFieldsUnchanged(['idKategori'])
+        && isValidKategori(incoming());
+      allow delete: if isPemilik() && isValidId(kategoriId);
+    }
+
+    // Transaksi (POS Sales - Immutable Ledger)
+    match /transaksi/{transaksiId} {
+      allow get, list: if isStaff();
+      allow create: if isStaff()
+        && isValidId(transaksiId)
+        && isValidTransaksi(incoming())
+        && incoming().idTransaksi == transaksiId;
+      allow update, delete: if false;
+    }
+
+    // Kasbon (Customer Credit / Receivables)
+    match /kasbon/{kasbonId} {
+      allow get, list: if isStaff();
+      allow create: if isStaff()
+        && isValidId(kasbonId)
+        && isValidKasbon(incoming())
+        && incoming().idKasbon == kasbonId;
+      allow update: if isStaff()
+        && isValidId(kasbonId)
+        && areImmutableFieldsUnchanged(['idKasbon', 'idPelanggan'])
+        && isValidKasbon(incoming());
+      allow delete: if isPemilik() && isValidId(kasbonId);
+    }
+
+    // Pelanggan (Customers)
+    match /pelanggan/{pelangganId} {
+      allow get, list: if isStaff();
+      allow create: if isStaff()
+        && isValidId(pelangganId)
+        && isValidPelanggan(incoming())
+        && incoming().idPelanggan == pelangganId;
+      allow update: if isStaff()
+        && isValidId(pelangganId)
+        && areImmutableFieldsUnchanged(['idPelanggan'])
+        && isValidPelanggan(incoming());
+      allow delete: if isPemilik() && isValidId(pelangganId);
+    }
+
+    // Pengguna (Staff Accounts & RBAC Roles)
+    match /pengguna/{penggunaId} {
+      allow get: if isSignedIn() && (isOwner(penggunaId) || isPemilik());
+      allow list: if isPemilik();
+      allow create: if isPemilik()
+        && isValidId(penggunaId)
+        && isValidPengguna(incoming())
+        && incoming().idPengguna == penggunaId;
+      allow update: if isPemilik()
+        && isValidId(penggunaId)
+        && areImmutableFieldsUnchanged(['idPengguna'])
+        && isValidPengguna(incoming());
+      allow delete: if false;
+    }
+
+    // System Metadata (Atomic Seed / Restore Lock)
+    match /system_meta/{metaId} {
+      allow get, list: if isStaff();
+      allow create, update: if isPemilik()
+        && isValidId(metaId)
+        && isValidSystemMeta(incoming());
+      allow delete: if false;
+    }
+  }
+}
