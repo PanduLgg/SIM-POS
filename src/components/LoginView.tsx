@@ -189,11 +189,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin }) => {
 
           {/* Security notice */}
           <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-center gap-1.5 text-[11px] text-slate-500">
-            <span>
-              {isFirebaseConfigured && db
-                ? 'Sinkronisasi Firebase Firestore · Akses SHA-256 & RBAC'
-                : 'Mode Lokal - Akses terenkripsi SHA-256 & RBAC'}
-            </span>
           </div>
 
         </div>
