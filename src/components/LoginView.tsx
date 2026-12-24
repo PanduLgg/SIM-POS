@@ -1,11 +1,10 @@
 import React, { useState } from 'react';
-import { signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { UserSession } from '../types';
 import { INITIAL_USERS } from '../data/initialData';
-import { verifyPassword, usernameToAuthEmail } from '../utils/auth';
+import { verifyPassword } from '../utils/auth';
 import logoWarung from '@/asset/logo-warung-rm.png';
-import { auth, isFirebaseConfigured } from '../lib/firebase';
-import { getUserProfileFromFirestore } from '../lib/firestoreService';
+import { db, isFirebaseConfigured } from '../lib/firebase';
+import { getUserByUsernameFromFirestore } from '../lib/firestoreService';
 import { Lock, User, Eye, EyeOff, LogIn, AlertCircle, ShieldCheck } from 'lucide-react';
 
 interface LoginViewProps {
@@ -36,40 +35,18 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin }) => {
     setIsLoading(true);
 
     try {
-      // Mode 1: Firebase Cloud Authentication + Firestore Pengguna Profile (Production)
-      if (isFirebaseConfigured && auth) {
-        const email = usernameToAuthEmail(normalizedUser);
-        const credential = await signInWithEmailAndPassword(auth, email, inputPassword);
-        const uid = credential.user.uid;
+      // Synthetic Username + Password Authentication (Firestore pengguna collection + local fallback)
+      let matched =
+        isFirebaseConfigured && db
+          ? await getUserByUsernameFromFirestore(normalizedUser)
+          : null;
 
-        const profile = await getUserProfileFromFirestore(uid);
-        if (!profile) {
-          // Signed in to Firebase Auth, but missing authorized role document in Firestore
-          await signOut(auth).catch(() => {});
-          setIsLoading(false);
-          setErrorMessage(
-            'Profil peran akun belum terdaftar di Firestore (koleksi pengguna). Hubungi pemilik toko.'
-          );
-          return;
-        }
-
-        const session: UserSession = {
-          idPengguna: uid,
-          username: profile.username,
-          name: profile.nama,
-          role: profile.role,
-          loggedInAt: new Date().toISOString(),
-        };
-
-        setIsLoading(false);
-        onLogin(session);
-        return;
+      if (!matched) {
+        matched =
+          INITIAL_USERS.find(
+            (u) => u.username.toLowerCase() === normalizedUser
+          ) ?? null;
       }
-
-      // Mode 2: Local / Offline Fallback (Strict SHA-256 verification, no plaintext match)
-      const matched = INITIAL_USERS.find(
-        (u) => u.username.toLowerCase() === normalizedUser
-      );
 
       // UT-02: Check valid username and password
       if (!matched) {
@@ -96,28 +73,19 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin }) => {
 
       setIsLoading(false);
       onLogin(session);
-    } catch (err: unknown) {
+    } catch {
       setIsLoading(false);
-      const code = (err as { code?: string })?.code;
-      if (code === 'auth/too-many-requests') {
-        setErrorMessage('Terlalu banyak percobaan login gagal. Coba beberapa saat lagi.');
-      } else if (code === 'auth/operation-not-allowed') {
-        setErrorMessage('Autentikasi Email/Password belum diaktifkan di Firebase Console.');
-      } else if (code === 'auth/network-request-failed') {
-        setErrorMessage('Gagal terhubung ke server autentikasi. Periksa koneksi internet Anda.');
-      } else {
-        setErrorMessage('Username atau password salah');
-      }
+      setErrorMessage('Username atau password salah');
     }
   };
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-amber-50/70 via-slate-50 to-amber-100/40 flex flex-col justify-center items-center p-4 sm:p-6 font-sans select-none">
       <div className="w-full max-w-md">
-        
+
         {/* Main Login Card */}
         <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xl overflow-hidden p-6 sm:p-8">
-          
+
           {/* Logo Warung Sembako RM */}
           <div className="flex flex-col items-center text-center pb-5 border-b border-slate-100">
             <div className="relative mb-3 flex items-center justify-center">
@@ -139,7 +107,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin }) => {
 
           {/* Form Login */}
           <form onSubmit={handleSubmit} className="mt-5 space-y-4">
-            
+
             {/* Error Banner (UT-02 compliant) */}
             {errorMessage && (
               <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold flex items-center gap-2 animate-in fade-in">
@@ -151,7 +119,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin }) => {
             {/* Username Input */}
             <div>
               <label className="text-xs font-bold text-slate-700 block mb-1.5">
-                Nama Pengguna / Username
+                Username
               </label>
               <div className="relative">
                 <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
@@ -173,7 +141,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin }) => {
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="text-xs font-bold text-slate-700">
-                  Kata Sandi / Password
+                  Password
                 </label>
               </div>
               <div className="relative">
@@ -221,11 +189,10 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin }) => {
 
           {/* Security notice */}
           <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-center gap-1.5 text-[11px] text-slate-500">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
             <span>
-              {isFirebaseConfigured && auth
-                ? 'Akses dilindungi Firebase Authentication & RBAC'
-                : 'Mode Lokal — Akses terenkripsi SHA-256 & RBAC'}
+              {isFirebaseConfigured && db
+                ? 'Sinkronisasi Firebase Firestore · Akses SHA-256 & RBAC'
+                : 'Mode Lokal - Akses terenkripsi SHA-256 & RBAC'}
             </span>
           </div>
 

@@ -27,7 +27,6 @@ import {
 vi.mock('../lib/firebase', () => ({
   isFirebaseConfigured: false,
   db: null,
-  auth: null,
   default: null,
 }));
 

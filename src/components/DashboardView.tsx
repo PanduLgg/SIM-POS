@@ -3,15 +3,15 @@ import { useNavigate } from 'react-router-dom';
 import { Barang, Transaksi, Kasbon, ActiveTab } from '../types';
 import { formatRupiah, formatDateTime, getLocalDateString } from '../utils/formatters';
 import { generateLaporanRingkasan, isLowStock } from '../utils/srsValidators';
-import { 
-  Wallet, 
-  TrendingUp, 
-  Receipt, 
-  ShoppingBag, 
-  AlertTriangle, 
-  ArrowRight, 
-  PlusCircle, 
-  Printer, 
+import {
+  Wallet,
+  TrendingUp,
+  Receipt,
+  ShoppingBag,
+  AlertTriangle,
+  ArrowRight,
+  PlusCircle,
+  Printer,
   PackageCheck,
   Calendar,
   Filter,
@@ -133,33 +133,30 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={handleSetToday}
-              className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
-                activePreset === 'today'
+              className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${activePreset === 'today'
                   ? 'bg-amber-400 text-slate-900 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
-              }`}
+                }`}
             >
               Hari Ini
             </button>
             <button
               type="button"
               onClick={handleSet7Days}
-              className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
-                activePreset === '7days'
+              className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${activePreset === '7days'
                   ? 'bg-amber-400 text-slate-900 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
-              }`}
+                }`}
             >
               7 Hari
             </button>
             <button
               type="button"
               onClick={handleSetThisMonth}
-              className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${
-                activePreset === 'month'
+              className={`px-2.5 py-1 rounded-md transition-all cursor-pointer ${activePreset === 'month'
                   ? 'bg-amber-400 text-slate-900 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
-              }`}
+                }`}
             >
               Bulan Ini
             </button>
@@ -205,7 +202,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* 3 Metric Cards with fluid responsive typography */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 lg:gap-5">
-        
+
         {/* Card 1: TOTAL PENDAPATAN (UT-19) */}
         <div className="bg-white rounded-xl border border-slate-200/80 p-4 sm:p-5 shadow-xs hover:border-amber-300 transition-all flex flex-col justify-between">
           <div className="flex items-start justify-between gap-2">
@@ -237,7 +234,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 {formatRupiah(laporan.estimasiLaba)}
               </h2>
               <p className="text-[11px] sm:text-xs text-slate-500 mt-1 font-medium truncate">
-                SUM((hargaJual &minus; hargaBeli) &times; qty)
+                Summary
               </p>
             </div>
             <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
@@ -270,7 +267,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
       {/* 2 Main Sections Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 lg:gap-6 items-start">
-        
+
         {/* Section 1: Rekomendasi Belanja Kulakan (UT-10) */}
         <div className="bg-white rounded-xl border border-slate-200/80 shadow-xs overflow-hidden">
           <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-100 flex items-center justify-between bg-white">
@@ -407,11 +404,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             {trx.invoiceNo}
                           </span>
                           <span
-                            className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${
-                              tMethod === 'TUNAI'
+                            className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${tMethod === 'TUNAI'
                                 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                                 : 'bg-amber-50 text-amber-800 border border-amber-200'
-                            }`}
+                              }`}
                           >
                             {tMethod}
                           </span>

@@ -20,11 +20,9 @@ import { BackupView } from './components/BackupView';
 import { ThermalReceiptModal } from './components/ThermalReceiptModal';
 import { CheckCircle2, LogOut } from 'lucide-react';
 import { formatRupiah } from './utils/formatters';
-import { onAuthStateChanged, signOut } from 'firebase/auth';
-import { isFirebaseConfigured, db, auth } from './lib/firebase';
+import { isFirebaseConfigured, db } from './lib/firebase';
 import {
   ensureInitialSeed,
-  getUserProfileFromFirestore,
   subscribeToProducts,
   subscribeToCategories,
   subscribeToTransactions,
@@ -152,52 +150,14 @@ export default function App() {
     return isFirebaseConfigured && db ? 'connecting' : 'offline';
   });
 
-  // Sync Firebase Auth state with local session (prevents stale/forged localStorage sessions)
-  useEffect(() => {
-    if (!isFirebaseConfigured || !auth) return;
-    const firebaseAuth = auth;
-
-    let isMounted = true;
-    const unsubscribeAuth = onAuthStateChanged(firebaseAuth, async (firebaseUser) => {
-      if (!isMounted) return;
-      if (!firebaseUser) {
-        setCurrentUser(null);
-        return;
-      }
-      try {
-        const profile = await getUserProfileFromFirestore(firebaseUser.uid);
-        if (!isMounted) return;
-        if (profile) {
-          setCurrentUser({
-            idPengguna: firebaseUser.uid,
-            username: profile.username,
-            name: profile.nama,
-            role: profile.role,
-            loggedInAt: new Date().toISOString(),
-          });
-        } else {
-          await signOut(firebaseAuth).catch(() => {});
-          setCurrentUser(null);
-        }
-      } catch (err) {
-        console.warn('Failed to verify Firestore user profile:', err);
-      }
-    });
-
-    return () => {
-      isMounted = false;
-      unsubscribeAuth();
-    };
-  }, []);
-
-  // Real-time synchronization with Firestore (only active when user is authenticated)
+  // Real-time synchronization with Firestore (active when user is logged in)
   useEffect(() => {
     if (!isFirebaseConfigured || !db) {
       setFirebaseStatus('offline');
       return;
     }
 
-    if (!currentUser || (auth && !auth.currentUser)) {
+    if (!currentUser) {
       setFirebaseStatus('offline');
       return;
     }
@@ -435,11 +395,6 @@ export default function App() {
 
   const executeLogout = () => {
     setShowLogoutModal(false);
-    if (isFirebaseConfigured && auth) {
-      signOut(auth).catch((err) => {
-        console.warn('Firebase signOut warning:', err);
-      });
-    }
     setCurrentUser(null);
     showToast('Anda telah berhasil keluar dari sistem kasir.');
     navigate('/login');

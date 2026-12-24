@@ -1,6 +1,5 @@
 import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
 import { getFirestore, Firestore } from 'firebase/firestore';
-import { getAuth, Auth } from 'firebase/auth';
 
 // Helper to sanitize env strings (trim whitespace and strip enclosing quotes)
 function cleanEnv(val: unknown): string {
@@ -61,7 +60,6 @@ export const isFirebaseConfigured: boolean = isConfiguredFromEnv;
 
 let appInstance: FirebaseApp | null = null;
 let dbInstance: Firestore | null = null;
-let authInstance: Auth | null = null;
 
 if (isFirebaseConfigured) {
   try {
@@ -71,8 +69,6 @@ if (isFirebaseConfigured) {
     dbInstance = activeDatabaseId
       ? getFirestore(appInstance, activeDatabaseId)
       : getFirestore(appInstance);
-
-    authInstance = getAuth(appInstance);
 
     // Safe diagnostic log for browser console
     console.info('[Firebase]', {
@@ -84,11 +80,9 @@ if (isFirebaseConfigured) {
     console.warn('[Firebase] Initialization error:', err);
     appInstance = null;
     dbInstance = null;
-    authInstance = null;
   }
 }
 
 export const app = appInstance;
 export const db = dbInstance;
-export const auth = authInstance;
 export { activeDatabaseId };

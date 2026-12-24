@@ -38,7 +38,7 @@ Proyek ini dikembangkan untuk mengatasi permasalahan utama operasional warung se
 - **Backup & Pemulihan Database (Khusus Pemilik)**
   - Ekspor data toko untuk pencadangan serta fitur pemulihan (*restore*) database secara atomik.
 - **Mode Cloud & Offline Fallback**
-  - Terintegrasi dengan **Firebase Authentication** dan **Cloud Firestore** untuk sinkronisasi *real-time*, serta otomatis menggunakan `localStorage` jika konfigurasi Firebase tidak diisi.
+  - Terintegrasi dengan **Cloud Firestore** untuk sinkronisasi *real-time* (menggunakan autentikasi username & password sintetis terenkripsi SHA-256 pada koleksi `pengguna`), serta otomatis menggunakan `localStorage` jika konfigurasi Firebase tidak diisi.
 
 ---
 
@@ -49,7 +49,7 @@ Proyek ini dikembangkan untuk mengatasi permasalahan utama operasional warung se
 | Frontend Framework | React 19, TypeScript, Vite |
 | Routing | React Router v7 |
 | Styling & UI | Tailwind CSS v4, Lucide React, Motion |
-| Backend & Database | Firebase Authentication & Cloud Firestore (opsional, fallback `localStorage`) |
+| Backend & Database | Cloud Firestore (opsional, fallback `localStorage`) |
 | Pengujian | Vitest, React Testing Library, jsdom |
 | Deployment | Vercel (`vercel.json`) |
 

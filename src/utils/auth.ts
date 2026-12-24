@@ -1,17 +1,5 @@
 import { UserRole } from '../types';
 
-export const AUTH_EMAIL_DOMAIN = 'warungrm.local';
-
-/**
- * Convert a username (e.g. "nurvelina") to a Firebase Auth email address.
- * If the input already contains "@", it is returned as-is (lowercased & trimmed).
- */
-export function usernameToAuthEmail(usernameOrEmail: string): string {
-  const normalized = usernameOrEmail.trim().toLowerCase();
-  if (!normalized) return '';
-  return normalized.includes('@') ? normalized : `${normalized}@${AUTH_EMAIL_DOMAIN}`;
-}
-
 /**
  * Hash plain text password using Web Crypto SHA-256 (strict: no plaintext fallback)
  */

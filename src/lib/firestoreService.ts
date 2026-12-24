@@ -2,11 +2,13 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   setDoc,
   deleteDoc,
   writeBatch,
   onSnapshot,
   query,
+  where,
   limit,
   Unsubscribe,
 } from 'firebase/firestore';
@@ -27,6 +29,7 @@ import {
   INITIAL_TRANSACTIONS,
   INITIAL_KASBON,
   INITIAL_PELANGGAN,
+  INITIAL_USERS,
 } from '../data/initialData';
 
 export const COLLECTIONS = {
@@ -195,8 +198,19 @@ export async function ensureInitialSeed(): Promise<boolean> {
       }));
     }
 
-    // 6. Atomic Lock: Write system_meta/seeded
-    // Note: Pengguna profiles (pengguna/{uid}) are managed via Firebase Auth UIDs, not static seed docs.
+    // 6. Seed Synthetic Pengguna Accounts (username + SHA-256 passwordHash)
+    for (const user of INITIAL_USERS) {
+      const userRef = doc(db, COLLECTIONS.PENGGUNA, user.idPengguna);
+      batch.set(userRef, cleanPayload({
+        idPengguna: user.idPengguna,
+        nama: user.nama,
+        username: user.username.toLowerCase(),
+        passwordHash: user.passwordHash,
+        role: user.role,
+      }));
+    }
+
+    // 7. Atomic Lock: Write system_meta/seeded
     batch.set(metaRef, cleanPayload({
       seeded: true,
       seededAt: new Date().toISOString(),
@@ -673,26 +687,32 @@ export function subscribeToPelanggan(
   }
 }
 
-export async function getUserProfileFromFirestore(uid: string): Promise<Pengguna | null> {
-  if (!db || !isFirebaseConfigured || !uid) return null;
+export async function getUserByUsernameFromFirestore(username: string): Promise<Pengguna | null> {
+  if (!db || !isFirebaseConfigured || !username) return null;
   try {
-    const ref = doc(db, COLLECTIONS.PENGGUNA, uid);
-    const snap = await getDoc(ref);
-    if (!snap.exists()) return null;
-    const data = snap.data() as Partial<Pengguna>;
+    const normalized = username.trim().toLowerCase();
+    const q = query(
+      collection(db, COLLECTIONS.PENGGUNA),
+      where('username', '==', normalized),
+      limit(1)
+    );
+    const snap = await getDocs(q);
+    if (snap.empty) return null;
+    const docSnap = snap.docs[0];
+    const data = docSnap.data() as Partial<Pengguna>;
     if (!data.role || (data.role !== 'pemilik' && data.role !== 'kasir')) {
       return null;
     }
     return {
-      idPengguna: data.idPengguna || snap.id,
+      idPengguna: data.idPengguna || docSnap.id,
       nama: data.nama || data.username || 'Pengguna',
-      username: data.username || snap.id,
+      username: data.username || normalized,
       passwordHash: data.passwordHash || '',
       role: data.role,
     };
   } catch (err) {
-    console.warn(`Firestore fetch pengguna [${uid}] failed:`, err);
-    throw err;
+    console.warn(`Firestore fetch pengguna [${username}] failed, falling back to local synthetic users:`, err);
+    return null;
   }
 }
 
