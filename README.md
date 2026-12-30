@@ -3,7 +3,7 @@
   <h1>SIM-POS Warung Sembako RM</h1>
   <p>
     <strong>Sistem Informasi Manajemen Toko &amp; Point of Sales (POS)</strong><br />
-    Warung Ibu Nurvelina (Mama Ridho) — Cileungsi, Kabupaten Bogor
+    Warung Ibu Nurvelina (Mama Ridho) - Cileungsi, Kabupaten Bogor
   </p>
 </div>
 
