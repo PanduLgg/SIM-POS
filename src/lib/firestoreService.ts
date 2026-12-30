@@ -9,6 +9,7 @@ import {
   onSnapshot,
   query,
   where,
+  orderBy,
   limit,
   Unsubscribe,
 } from 'firebase/firestore';
@@ -173,11 +174,18 @@ export async function ensureInitialSeed(): Promise<boolean> {
 
       batch.set(ksbRef, cleanPayload({
         idKasbon: ksbId,
+        id: ksbId,
         idPelanggan: ksb.idPelanggan || 'PLG-001',
         namaPelanggan: ksb.namaPelanggan || ksb.customerName || 'Pelanggan',
+        customerName: ksb.customerName || ksb.namaPelanggan || 'Pelanggan',
         idTransaksi: ksb.idTransaksi || '',
+        transactionId: ksb.transactionId || ksb.idTransaksi || '',
         tanggalKasbon: ksb.tanggalKasbon || ksb.createdAt || new Date().toISOString(),
+        createdAt: ksb.createdAt || ksb.tanggalKasbon || new Date().toISOString(),
+        dueDate: ksb.dueDate || '',
+        settledAt: ksb.settledAt || '',
         jumlahKasbon: ksb.jumlahKasbon ?? ksb.totalDebt ?? 0,
+        totalDebt: ksb.jumlahKasbon ?? ksb.totalDebt ?? 0,
         sisaPiutang: ksb.sisaPiutang ?? ksb.totalDebt ?? 0,
         status: ksb.status || 'BELUM_LUNAS',
         riwayatPembayaran: sanitizedRiwayat,
@@ -329,7 +337,11 @@ export function subscribeToTransactions(
   if (!db) return () => {};
 
   try {
-    const q = query(collection(db, COLLECTIONS.TRANSAKSI), limit(200));
+    const q = query(
+      collection(db, COLLECTIONS.TRANSAKSI),
+      orderBy('tanggalTransaksi', 'desc'),
+      limit(200)
+    );
     return onSnapshot(
       q,
       (snapshot) => {
@@ -402,7 +414,11 @@ export function subscribeToKasbon(
   if (!db) return () => {};
 
   try {
-    const q = query(collection(db, COLLECTIONS.KASBON), limit(150));
+    const q = query(
+      collection(db, COLLECTIONS.KASBON),
+      orderBy('tanggalKasbon', 'desc'),
+      limit(150)
+    );
     return onSnapshot(
       q,
       (snapshot) => {
@@ -639,7 +655,18 @@ export async function renameCategoryInFirestore(oldName: string, newName: string
   const newId = newName.toLowerCase().replace(/[^a-z0-9_-]/g, '_');
   try {
     const batch = writeBatch(db);
-    if (oldId !== newId) {
+    // Find any existing category doc matching oldName (including initial seeded IDs like 'kat-1')
+    const snap = await getDocs(
+      query(collection(db, COLLECTIONS.KATEGORI), where('namaKategori', '==', oldName))
+    );
+    const deletedIds = new Set<string>();
+    snap.forEach((docSnap) => {
+      if (docSnap.id !== newId) {
+        batch.delete(docSnap.ref);
+        deletedIds.add(docSnap.id);
+      }
+    });
+    if (oldId !== newId && !deletedIds.has(oldId)) {
       batch.delete(doc(db, COLLECTIONS.KATEGORI, oldId));
     }
     batch.set(doc(db, COLLECTIONS.KATEGORI, newId), cleanPayload({
@@ -751,8 +778,19 @@ export async function deleteCategoryFromFirestore(name: string): Promise<void> {
   if (!db || !isFirebaseConfigured) return;
   const safeId = name.toLowerCase().replace(/[^a-z0-9_-]/g, '_');
   try {
-    const ref = doc(db, COLLECTIONS.KATEGORI, safeId);
-    await deleteDoc(ref);
+    const snap = await getDocs(
+      query(collection(db, COLLECTIONS.KATEGORI), where('namaKategori', '==', name))
+    );
+    const batch = writeBatch(db);
+    const deletedIds = new Set<string>();
+    snap.forEach((docSnap) => {
+      batch.delete(docSnap.ref);
+      deletedIds.add(docSnap.id);
+    });
+    if (!deletedIds.has(safeId)) {
+      batch.delete(doc(db, COLLECTIONS.KATEGORI, safeId));
+    }
+    await batch.commit();
   } catch (err) {
     console.warn(`Firestore delete category [${name}] failed:`, err);
     throw err;
@@ -772,20 +810,29 @@ export async function saveKasbonToFirestore(kasbon: Kasbon): Promise<void> {
       catatan: p.catatan || '',
     }));
 
+    const principal = kasbon.jumlahKasbon ?? kasbon.totalDebt ?? 0;
+
     await setDoc(ref, cleanPayload({
       idKasbon: docId,
+      id: docId,
       idPelanggan: kasbon.idPelanggan || 'PLG-001',
       namaPelanggan: kasbon.namaPelanggan || kasbon.customerName || 'Pelanggan',
+      customerName: kasbon.customerName || kasbon.namaPelanggan || 'Pelanggan',
       idTransaksi: kasbon.idTransaksi || '',
+      transactionId: kasbon.transactionId || kasbon.idTransaksi || '',
       tanggalKasbon: kasbon.tanggalKasbon || kasbon.createdAt || new Date().toISOString(),
-      jumlahKasbon: kasbon.jumlahKasbon ?? kasbon.totalDebt ?? 0,
-      sisaPiutang: kasbon.sisaPiutang ?? kasbon.totalDebt ?? 0,
+      createdAt: kasbon.createdAt || kasbon.tanggalKasbon || new Date().toISOString(),
+      dueDate: kasbon.dueDate || '',
+      settledAt: kasbon.settledAt || '',
+      jumlahKasbon: principal,
+      totalDebt: principal,
+      sisaPiutang: kasbon.sisaPiutang ?? principal,
       status: kasbon.status || 'BELUM_LUNAS',
       riwayatPembayaran: sanitizedRiwayat,
       phone: kasbon.phone || '',
       address: kasbon.address || '',
       itemsSummary: kasbon.itemsSummary || '',
-    }));
+    }), { merge: true });
   } catch (err) {
     console.warn(`Firestore save kasbon [${docId}] failed:`, err);
     throw err;
@@ -804,61 +851,111 @@ export async function deleteKasbonFromFirestore(kasbonId: string): Promise<void>
 }
 
 // ============================================================================
-// 5. RESTORE FULL DATABASE (writeBatch with cleanPayload)
+// 5. RESTORE FULL DATABASE (Chunked writeBatch with stale-doc cleanup)
 // ============================================================================
+
+type BatchOp =
+  | { type: 'set'; ref: ReturnType<typeof doc>; data: Record<string, unknown>; merge?: boolean }
+  | { type: 'delete'; ref: ReturnType<typeof doc> };
+
+async function commitBatchOpsInChunks(ops: BatchOp[], chunkSize = 450): Promise<void> {
+  if (!db) return;
+  for (let i = 0; i < ops.length; i += chunkSize) {
+    const batch = writeBatch(db);
+    const chunk = ops.slice(i, i + chunkSize);
+    for (const op of chunk) {
+      if (op.type === 'delete') {
+        batch.delete(op.ref);
+      } else if (op.merge) {
+        batch.set(op.ref, op.data, { merge: true });
+      } else {
+        batch.set(op.ref, op.data);
+      }
+    }
+    await batch.commit();
+  }
+}
 
 export async function restoreDatabaseAtomic(data: {
   products: Barang[];
   transactions: Transaksi[];
   kasbon: Kasbon[];
   categories?: string[];
+  pelanggan?: Pelanggan[];
 }): Promise<void> {
   if (!db || !isFirebaseConfigured) return;
 
-  const batch = writeBatch(db);
+  const ops: BatchOp[] = [];
+
+  // Helper to queue deletes for stale docs not present in the backup payload
+  const queueStaleDeletes = async (colName: string, keepIds: Set<string>) => {
+    if (!db) return;
+    const snap = await getDocs(collection(db, colName));
+    snap.forEach((docSnap) => {
+      if (!keepIds.has(docSnap.id)) {
+        ops.push({ type: 'delete', ref: docSnap.ref });
+      }
+    });
+  };
 
   // 1. Restore Products
+  const productIds = new Set<string>();
   for (const prod of data.products) {
     const prodId = prod.idBarang || prod.id;
+    productIds.add(prodId);
     const prodRef = doc(db, COLLECTIONS.BARANG, prodId);
-    batch.set(prodRef, cleanPayload({
-      idBarang: prodId,
-      idKategori: prod.idKategori || 'KAT-SEMBAKO',
-      kodeBarang: prod.kodeBarang || prodId,
-      namaBarang: prod.namaBarang || prod.name || 'Barang',
-      satuan: prod.satuan || prod.unit || 'pcs',
-      hargaBeli: prod.hargaBeli ?? prod.costPrice ?? 0,
-      hargaJual: prod.hargaJual ?? prod.sellPrice ?? 0,
-      stok: prod.stok ?? prod.stock ?? 0,
-      batasStokMinimum: prod.batasStokMinimum ?? prod.minStock ?? 5,
-      id: prodId,
-      name: prod.namaBarang || prod.name || 'Barang',
-      category: prod.category || 'Sembako',
-      costPrice: prod.hargaBeli ?? prod.costPrice ?? 0,
-      sellPrice: prod.hargaJual ?? prod.sellPrice ?? 0,
-      stock: prod.stok ?? prod.stock ?? 0,
-      minStock: prod.batasStokMinimum ?? prod.minStock ?? 5,
-      unit: prod.satuan || prod.unit || 'pcs',
-      barcode: prod.barcode || '',
-      expDate: prod.expDate || '',
-    }));
+    ops.push({
+      type: 'set',
+      ref: prodRef,
+      data: cleanPayload({
+        idBarang: prodId,
+        idKategori: prod.idKategori || 'KAT-SEMBAKO',
+        kodeBarang: prod.kodeBarang || prodId,
+        namaBarang: prod.namaBarang || prod.name || 'Barang',
+        satuan: prod.satuan || prod.unit || 'pcs',
+        hargaBeli: prod.hargaBeli ?? prod.costPrice ?? 0,
+        hargaJual: prod.hargaJual ?? prod.sellPrice ?? 0,
+        stok: prod.stok ?? prod.stock ?? 0,
+        batasStokMinimum: prod.batasStokMinimum ?? prod.minStock ?? 5,
+        id: prodId,
+        name: prod.namaBarang || prod.name || 'Barang',
+        category: prod.category || 'Sembako',
+        costPrice: prod.hargaBeli ?? prod.costPrice ?? 0,
+        sellPrice: prod.hargaJual ?? prod.sellPrice ?? 0,
+        stock: prod.stok ?? prod.stock ?? 0,
+        minStock: prod.batasStokMinimum ?? prod.minStock ?? 5,
+        unit: prod.satuan || prod.unit || 'pcs',
+        barcode: prod.barcode || '',
+        expDate: prod.expDate || '',
+      }),
+    });
   }
+  await queueStaleDeletes(COLLECTIONS.BARANG, productIds);
 
   // 2. Restore Categories
   if (data.categories && data.categories.length > 0) {
+    const catIds = new Set<string>();
     for (const catName of data.categories) {
       const safeId = catName.toLowerCase().replace(/[^a-z0-9_-]/g, '_');
+      catIds.add(safeId);
       const catRef = doc(db, COLLECTIONS.KATEGORI, safeId);
-      batch.set(catRef, cleanPayload({
-        idKategori: safeId,
-        namaKategori: catName,
-      }));
+      ops.push({
+        type: 'set',
+        ref: catRef,
+        data: cleanPayload({
+          idKategori: safeId,
+          namaKategori: catName,
+        }),
+      });
     }
+    await queueStaleDeletes(COLLECTIONS.KATEGORI, catIds);
   }
 
   // 3. Restore Transactions
+  const trxIds = new Set<string>();
   for (const trx of data.transactions) {
     const trxId = trx.idTransaksi || trx.id;
+    trxIds.add(trxId);
     const trxRef = doc(db, COLLECTIONS.TRANSAKSI, trxId);
     const sanitizedDetails = (trx.details || trx.items || []).map((det) => cleanPayload({
       idDetail: det.idDetail || det.id || `det-${Date.now()}`,
@@ -876,29 +973,36 @@ export async function restoreDatabaseAtomic(data: {
       costPrice: det.hargaBeli ?? det.costPrice ?? 0,
     }));
 
-    batch.set(trxRef, cleanPayload({
-      idTransaksi: trxId,
-      invoiceNo: trx.invoiceNo || trxId,
-      idPengguna: trx.idPengguna || 'PGN-001',
-      tanggalTransaksi: trx.tanggalTransaksi || trx.date || new Date().toISOString(),
-      totalHarga: trx.totalHarga ?? trx.totalAmount ?? 0,
-      totalCost: trx.totalCost ?? 0,
-      profit: trx.profit ?? 0,
-      metodePembayaran: trx.metodePembayaran || trx.paymentMethod || 'TUNAI',
-      jumlahBayar: trx.jumlahBayar ?? trx.cashReceived ?? 0,
-      kembalian: trx.kembalian ?? trx.change ?? 0,
-      details: sanitizedDetails,
-      customerName: trx.customerName || trx.namaPelanggan || 'Pelanggan Umum',
-      namaPelanggan: trx.namaPelanggan || trx.customerName || 'Pelanggan Umum',
-      customerId: trx.customerId || trx.idPelanggan || null,
-      customerPhone: trx.customerPhone || null,
-      idPelanggan: trx.idPelanggan || trx.customerId || '',
-    }));
+    ops.push({
+      type: 'set',
+      ref: trxRef,
+      data: cleanPayload({
+        idTransaksi: trxId,
+        invoiceNo: trx.invoiceNo || trxId,
+        idPengguna: trx.idPengguna || 'PGN-001',
+        tanggalTransaksi: trx.tanggalTransaksi || trx.date || new Date().toISOString(),
+        totalHarga: trx.totalHarga ?? trx.totalAmount ?? 0,
+        totalCost: trx.totalCost ?? 0,
+        profit: trx.profit ?? 0,
+        metodePembayaran: trx.metodePembayaran || trx.paymentMethod || 'TUNAI',
+        jumlahBayar: trx.jumlahBayar ?? trx.cashReceived ?? 0,
+        kembalian: trx.kembalian ?? trx.change ?? 0,
+        details: sanitizedDetails,
+        customerName: trx.customerName || trx.namaPelanggan || 'Pelanggan Umum',
+        namaPelanggan: trx.namaPelanggan || trx.customerName || 'Pelanggan Umum',
+        customerId: trx.customerId || trx.idPelanggan || null,
+        customerPhone: trx.customerPhone || null,
+        idPelanggan: trx.idPelanggan || trx.customerId || '',
+      }),
+    });
   }
+  await queueStaleDeletes(COLLECTIONS.TRANSAKSI, trxIds);
 
   // 4. Restore Kasbon
+  const ksbIds = new Set<string>();
   for (const ksb of data.kasbon) {
     const ksbId = ksb.idKasbon || ksb.id;
+    ksbIds.add(ksbId);
     const ksbRef = doc(db, COLLECTIONS.KASBON, ksbId);
     const sanitizedRiwayat = (ksb.riwayatPembayaran || []).map((p) => cleanPayload({
       idPembayaran: p.idPembayaran,
@@ -907,31 +1011,70 @@ export async function restoreDatabaseAtomic(data: {
       nominal: p.nominal,
       catatan: p.catatan || '',
     }));
+    const principal = ksb.jumlahKasbon ?? ksb.totalDebt ?? 0;
 
-    batch.set(ksbRef, cleanPayload({
-      idKasbon: ksbId,
-      idPelanggan: ksb.idPelanggan || 'PLG-001',
-      namaPelanggan: ksb.namaPelanggan || ksb.customerName || 'Pelanggan',
-      idTransaksi: ksb.idTransaksi || '',
-      tanggalKasbon: ksb.tanggalKasbon || ksb.createdAt || new Date().toISOString(),
-      jumlahKasbon: ksb.jumlahKasbon ?? ksb.totalDebt ?? 0,
-      sisaPiutang: ksb.sisaPiutang ?? ksb.totalDebt ?? 0,
-      status: ksb.status || 'BELUM_LUNAS',
-      riwayatPembayaran: sanitizedRiwayat,
-      phone: ksb.phone || '',
-      address: ksb.address || '',
-      itemsSummary: ksb.itemsSummary || '',
-    }));
+    ops.push({
+      type: 'set',
+      ref: ksbRef,
+      data: cleanPayload({
+        idKasbon: ksbId,
+        id: ksbId,
+        idPelanggan: ksb.idPelanggan || 'PLG-001',
+        namaPelanggan: ksb.namaPelanggan || ksb.customerName || 'Pelanggan',
+        customerName: ksb.customerName || ksb.namaPelanggan || 'Pelanggan',
+        idTransaksi: ksb.idTransaksi || '',
+        transactionId: ksb.transactionId || ksb.idTransaksi || '',
+        tanggalKasbon: ksb.tanggalKasbon || ksb.createdAt || new Date().toISOString(),
+        createdAt: ksb.createdAt || ksb.tanggalKasbon || new Date().toISOString(),
+        dueDate: ksb.dueDate || '',
+        settledAt: ksb.settledAt || '',
+        jumlahKasbon: principal,
+        totalDebt: principal,
+        sisaPiutang: ksb.sisaPiutang ?? principal,
+        status: ksb.status || 'BELUM_LUNAS',
+        riwayatPembayaran: sanitizedRiwayat,
+        phone: ksb.phone || '',
+        address: ksb.address || '',
+        itemsSummary: ksb.itemsSummary || '',
+      }),
+    });
+  }
+  await queueStaleDeletes(COLLECTIONS.KASBON, ksbIds);
+
+  // 5. Restore Pelanggan (if included in backup file)
+  if (data.pelanggan && data.pelanggan.length > 0) {
+    const pelIds = new Set<string>();
+    for (const pel of data.pelanggan) {
+      const pelId = pel.idPelanggan;
+      pelIds.add(pelId);
+      const pelRef = doc(db, COLLECTIONS.PELANGGAN, pelId);
+      ops.push({
+        type: 'set',
+        ref: pelRef,
+        data: cleanPayload({
+          idPelanggan: pelId,
+          namaPelanggan: pel.namaPelanggan,
+          noHP: pel.noHP || '',
+          alamat: pel.alamat || '',
+        }),
+      });
+    }
+    await queueStaleDeletes(COLLECTIONS.PELANGGAN, pelIds);
   }
 
-  // 5. Update system_meta
+  // 6. Update system_meta
   const metaRef = doc(db, COLLECTIONS.SYSTEM_META, 'seeded');
-  batch.set(metaRef, cleanPayload({
-    seeded: true,
-    restoredAt: new Date().toISOString(),
-    appVersion: '1.0.0',
-  }), { merge: true });
+  ops.push({
+    type: 'set',
+    ref: metaRef,
+    data: cleanPayload({
+      seeded: true,
+      restoredAt: new Date().toISOString(),
+      appVersion: '1.0.0',
+    }),
+    merge: true,
+  });
 
-  await batch.commit();
+  await commitBatchOpsInChunks(ops);
 }
 

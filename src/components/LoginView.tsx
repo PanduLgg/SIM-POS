@@ -5,7 +5,7 @@ import { verifyPassword } from '../utils/auth';
 import logoWarung from '@/asset/logo-warung-rm.png';
 import { db, isFirebaseConfigured } from '../lib/firebase';
 import { getUserByUsernameFromFirestore } from '../lib/firestoreService';
-import { Lock, User, Eye, EyeOff, LogIn, AlertCircle, ShieldCheck } from 'lucide-react';
+import { Lock, User, Eye, EyeOff, LogIn, AlertCircle } from 'lucide-react';
 
 interface LoginViewProps {
   onLogin: (session: UserSession) => void;
@@ -186,10 +186,6 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLogin }) => {
               </button>
             </div>
           </form>
-
-          {/* Security notice */}
-          <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-center gap-1.5 text-[11px] text-slate-500">
-          </div>
 
         </div>
 

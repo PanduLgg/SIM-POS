@@ -52,12 +52,25 @@ export function validateBarang(
   const stok = barang.stok ?? barang.stock;
   const batasStok = barang.batasStokMinimum ?? barang.minStock;
 
-  if (hargaBeli === undefined || hargaJual === undefined || stok === undefined || batasStok === undefined) {
+  if (
+    hargaBeli === undefined ||
+    hargaJual === undefined ||
+    stok === undefined ||
+    batasStok === undefined ||
+    !Number.isFinite(hargaBeli) ||
+    !Number.isFinite(hargaJual) ||
+    !Number.isFinite(stok) ||
+    !Number.isFinite(batasStok)
+  ) {
     return { valid: false, error: 'Semua data barang wajib diisi secara lengkap' };
   }
 
   if (hargaBeli < 0 || hargaJual < 0 || stok < 0 || batasStok < 0) {
     return { valid: false, error: 'Nilai harga dan stok tidak boleh bernilai negatif' };
+  }
+
+  if (!Number.isInteger(stok) || !Number.isInteger(batasStok)) {
+    return { valid: false, error: 'Stok dan batas stok minimum harus berupa bilangan bulat' };
   }
 
   // UT-06: Unique kodeBarang check
@@ -221,9 +234,18 @@ export function generateLaporanRingkasan(
   periodeAwal: string, // YYYY-MM-DD
   periodeAkhir: string // YYYY-MM-DD
 ): LaporanRingkasan {
+  let start = periodeAwal?.trim() || '';
+  let end = periodeAkhir?.trim() || '';
+  if (start && end && start > end) {
+    [start, end] = [end, start];
+  }
+
   const filtered = transactions.filter((t) => {
     const trxDateKey = toLocalDateKey(t.tanggalTransaksi || t.date || '');
-    return trxDateKey >= periodeAwal && trxDateKey <= periodeAkhir;
+    if (!trxDateKey) return false;
+    if (start && trxDateKey < start) return false;
+    if (end && trxDateKey > end) return false;
+    return true;
   });
 
   // UT-21: Jika tidak ada transaksi pada rentang periode

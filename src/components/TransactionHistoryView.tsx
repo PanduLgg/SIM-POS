@@ -105,13 +105,19 @@ export const TransactionHistoryView: React.FC<TransactionHistoryViewProps> = ({
 
   // Filtered transactions
   const filteredTransactions = useMemo(() => {
+    let start = periodeAwal;
+    let end = periodeAkhir;
+    if (start && end && start > end) {
+      [start, end] = [end, start];
+    }
+
     return transactions.filter((t) => {
       const trxDateStr = toLocalDateKey(t.tanggalTransaksi || t.date || '');
 
       // Date filter
       if (activePreset !== 'all') {
-        if (periodeAwal && trxDateStr < periodeAwal) return false;
-        if (periodeAkhir && trxDateStr > periodeAkhir) return false;
+        if (start && trxDateStr < start) return false;
+        if (end && trxDateStr > end) return false;
       }
 
       // Payment method filter

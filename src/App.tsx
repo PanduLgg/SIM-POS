@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Routes, Route, Navigate, useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { Barang, Transaksi, Kasbon, Pelanggan, ActiveTab, UserSession } from './types';
 import { 
@@ -144,6 +144,7 @@ export default function App() {
 
   // Toast notification state
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Cloud Firestore Sync Status: 'offline' when unconfigured, 'connecting', 'connected', or 'error'
   const [firebaseStatus, setFirebaseStatus] = useState<'connected' | 'connecting' | 'offline' | 'error'>(() => {
@@ -240,10 +241,6 @@ export default function App() {
           },
           handleSyncError
         );
-
-        if (isSubscribed) {
-          setFirebaseStatus('connected');
-        }
       } catch (error) {
         console.warn('Firestore real-time sync initialization failed, operating in local mode:', error);
         if (isSubscribed) {
@@ -325,7 +322,7 @@ export default function App() {
     }
   }, [pelangganList]);
 
-  // Synchronize activeTab with current location pathname
+  // Synchronize activeTab with current location pathname & clear stale quick-restock target
   useEffect(() => {
     if (location.pathname.startsWith('/dashboard')) setActiveTab('beranda');
     else if (location.pathname.startsWith('/kasir')) setActiveTab('pos');
@@ -333,12 +330,22 @@ export default function App() {
     else if (location.pathname.startsWith('/stok') || location.pathname.startsWith('/produk')) setActiveTab('stok');
     else if (location.pathname.startsWith('/kasbon')) setActiveTab('kasbon');
     else if (location.pathname.startsWith('/backup')) setActiveTab('backup');
+
+    if (!location.pathname.startsWith('/stok') && !location.pathname.startsWith('/produk')) {
+      setRestockTarget(null);
+    }
   }, [location.pathname]);
 
-  // Toast helper
+  // Toast helper (clears previous timer so rapid toasts don't dismiss prematurely)
   const showToast = (msg: string) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 3000);
   };
 
   // Restore Database Handler (Atomic update across state, localStorage, and Firestore)
@@ -347,6 +354,7 @@ export default function App() {
     transactions: Transaksi[];
     kasbon: Kasbon[];
     categories?: string[];
+    pelanggan?: Pelanggan[];
   }) => {
     // 1. Update React state immediately
     setProducts(restoredData.products);
@@ -354,6 +362,9 @@ export default function App() {
     setKasbonList(restoredData.kasbon);
     if (restoredData.categories && restoredData.categories.length > 0) {
       setCategories(restoredData.categories);
+    }
+    if (restoredData.pelanggan && restoredData.pelanggan.length > 0) {
+      setPelangganList(restoredData.pelanggan);
     }
 
     // 2. Persist to localStorage
@@ -363,6 +374,9 @@ export default function App() {
       localStorage.setItem(STORAGE_KEYS.KASBON, JSON.stringify(restoredData.kasbon));
       if (restoredData.categories && restoredData.categories.length > 0) {
         localStorage.setItem(STORAGE_KEYS.CATEGORIES, JSON.stringify(restoredData.categories));
+      }
+      if (restoredData.pelanggan && restoredData.pelanggan.length > 0) {
+        localStorage.setItem(STORAGE_KEYS.PELANGGAN, JSON.stringify(restoredData.pelanggan));
       }
     } catch (e) {
       console.error('LocalStorage save failed during restore:', e);
@@ -422,6 +436,25 @@ export default function App() {
         }
         return [newKasbon, ...prev];
       });
+      // Keep Pelanggan directory synchronized with new kasbon customer from POS
+      const kasbonCustName = (newKasbon.namaPelanggan || newKasbon.customerName || '').trim();
+      if (kasbonCustName) {
+        const existsInPelanggan = pelangganList.some(
+          (p) => p.namaPelanggan.trim().toLowerCase() === kasbonCustName.toLowerCase()
+        );
+        if (!existsInPelanggan) {
+          const newPel: Pelanggan = {
+            idPelanggan: newKasbon.idPelanggan || `pel-${Date.now()}`,
+            namaPelanggan: kasbonCustName,
+            noHP: newKasbon.phone || '-',
+            alamat: newKasbon.address || 'Griya Cipeucang Indah',
+          };
+          setPelangganList((prev) => [newPel, ...prev]);
+          savePelangganToFirestore(newPel).catch((err) => {
+            console.warn('Firestore save pelanggan from POS failed:', err);
+          });
+        }
+      }
       showToast(`Transaksi ${newTransaction.invoiceNo} dicatat sebagai kasbon ${newKasbon.namaPelanggan || newKasbon.customerName}.`);
     } else {
       const buyerName = newTransaction.customerName || 'Pelanggan Umum';
@@ -660,17 +693,22 @@ export default function App() {
   }) => {
     const newId = `ksb-${Date.now()}`;
     const amount = data.jumlahKasbon || data.totalDebt || 0;
-    const custName = data.namaPelanggan || data.customerName || 'Warga';
+    const custName = (data.namaPelanggan || data.customerName || 'Warga').trim();
     const now = new Date().toISOString();
+
+    const matchedPelanggan = pelangganList.find(
+      (p) => p.namaPelanggan.trim().toLowerCase() === custName.toLowerCase()
+    );
+    const pelangganId = matchedPelanggan?.idPelanggan || `pel-${Date.now()}`;
 
     const newKasbon: Kasbon = {
       idKasbon: newId,
       id: newId,
-      idPelanggan: `pel-${Date.now()}`,
+      idPelanggan: pelangganId,
       namaPelanggan: custName,
       customerName: custName,
-      phone: data.phone || '-',
-      address: data.address || '-',
+      phone: data.phone || matchedPelanggan?.noHP || '-',
+      address: data.address || matchedPelanggan?.alamat || '-',
       itemsSummary: data.itemsSummary || 'Belanja Warung',
       jumlahKasbon: amount,
       totalDebt: amount,
@@ -687,6 +725,19 @@ export default function App() {
       console.warn('Firestore save kasbon failed:', err);
       setFirebaseStatus('error');
     });
+
+    if (!matchedPelanggan && custName) {
+      const newPel: Pelanggan = {
+        idPelanggan: pelangganId,
+        namaPelanggan: custName,
+        noHP: data.phone || '-',
+        alamat: data.address || 'Griya Cipeucang Indah',
+      };
+      setPelangganList((prev) => [newPel, ...prev]);
+      savePelangganToFirestore(newPel).catch((err) => {
+        console.warn('Firestore save pelanggan from Kasbon failed:', err);
+      });
+    }
     showToast(`Kasbon ${custName} sebesar ${formatRupiah(amount)} berhasil dicatat.`);
   };
 
@@ -709,10 +760,12 @@ export default function App() {
             catatan: catatan || (isSettled ? 'Pelunasan Kasbon' : 'Cicilan Kasbon'),
           };
 
+          const principal = k.jumlahKasbon ?? k.totalDebt ?? currentSisa;
           const updated: Kasbon = {
             ...k,
+            jumlahKasbon: principal,
+            totalDebt: principal,
             sisaPiutang: newSisa,
-            totalDebt: newSisa,
             status: isSettled ? ('LUNAS' as const) : ('BELUM_LUNAS' as const),
             settledAt: isSettled ? new Date().toISOString() : k.settledAt,
             riwayatPembayaran: [paymentEntry, ...(k.riwayatPembayaran || [])],
@@ -805,23 +858,25 @@ export default function App() {
                 <div
                   className={`flex-1 flex flex-col min-w-0 transition-all duration-300 ease-in-out ${
                     isSidebarOpen ? 'lg:pl-64' : 'lg:pl-0'
-                  }`}
+                  } ${selectedReceipt ? 'print:hidden' : ''}`}
                 >
                   {/* Clean Sticky TopBar with Hamburger Toggle */}
-                  <TopBar
-                    onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
-                    isSidebarOpen={isSidebarOpen}
-                    activeTab={activeTab}
-                    firebaseStatus={firebaseStatus}
-                  />
+                  <div className="print:hidden">
+                    <TopBar
+                      onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
+                      isSidebarOpen={isSidebarOpen}
+                      activeTab={activeTab}
+                      firebaseStatus={firebaseStatus}
+                    />
+                  </div>
 
                   {/* Viewport Content with wide container */}
-                  <main className="flex-1 w-full max-w-[1720px] mx-auto px-3 sm:px-6 lg:px-8 xl:px-10 py-5 pb-16">
+                  <main className="flex-1 w-full max-w-[1720px] mx-auto px-3 sm:px-6 lg:px-8 xl:px-10 py-5 pb-16 print:p-0 print:m-0">
                     <Outlet />
                   </main>
 
                   {/* Footer */}
-                  <footer className="border-t border-slate-200 bg-white py-4 px-3 sm:px-6 lg:px-8 xl:px-10 text-xs text-slate-500">
+                  <footer className="border-t border-slate-200 bg-white py-4 px-3 sm:px-6 lg:px-8 xl:px-10 text-xs text-slate-500 print:hidden">
                     <div className="max-w-[1720px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-center sm:text-left">
                       <p className="text-[11px] text-slate-400">
                         Warung Sembako RM &middot; Kapulaga Squad
@@ -878,7 +933,7 @@ export default function App() {
 
                 {/* Floating Toast Notification */}
                 {toastMessage && (
-                  <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 bg-slate-900 text-amber-400 px-4 py-2.5 rounded-xl shadow-lg border border-slate-700 text-xs font-semibold animate-in fade-in slide-in-from-bottom-2 duration-200">
+                  <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 bg-slate-900 text-amber-400 px-4 py-2.5 rounded-xl shadow-lg border border-slate-700 text-xs font-semibold animate-in fade-in slide-in-from-bottom-2 duration-200 print:hidden">
                     <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                     <span>{toastMessage}</span>
                   </div>
@@ -916,6 +971,7 @@ export default function App() {
                 onCompleteSale={handleCompleteSale}
                 existingKasbonCustomers={existingKasbonCustomers}
                 kasbonList={kasbonList}
+                pelangganList={pelangganList}
                 transactions={transactions}
                 currentUser={currentUser}
               />
@@ -997,6 +1053,7 @@ export default function App() {
                   transactions={transactions}
                   kasbonList={kasbonList}
                   categories={categories}
+                  pelangganList={pelangganList}
                   currentUser={currentUser}
                   firebaseStatus={firebaseStatus}
                   onRestoreData={handleRestoreData}

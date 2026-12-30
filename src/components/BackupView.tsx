@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Barang, Transaksi, Kasbon, UserSession } from '../types';
+import { Barang, Transaksi, Kasbon, Pelanggan, UserSession } from '../types';
 import { 
   exportDatabaseToJSON, 
   exportTransactionsCSV, 
@@ -36,6 +36,7 @@ interface BackupViewProps {
   transactions: Transaksi[];
   kasbonList: Kasbon[];
   categories: string[];
+  pelangganList?: Pelanggan[];
   currentUser: UserSession | null;
   firebaseStatus: 'connected' | 'connecting' | 'offline' | 'error';
   onRestoreData: (restoredData: {
@@ -43,6 +44,7 @@ interface BackupViewProps {
     transactions: Transaksi[];
     kasbon: Kasbon[];
     categories?: string[];
+    pelanggan?: Pelanggan[];
   }) => Promise<void>;
   showToast: (msg: string) => void;
 }
@@ -54,6 +56,7 @@ export const BackupView: React.FC<BackupViewProps> = ({
   transactions,
   kasbonList,
   categories,
+  pelangganList = [],
   currentUser,
   firebaseStatus,
   onRestoreData,
@@ -111,6 +114,7 @@ export const BackupView: React.FC<BackupViewProps> = ({
         transactions,
         kasbon: kasbonList,
         categories,
+        pelanggan: pelangganList,
         currentUser,
         isCloudConnected: firebaseStatus === 'connected',
       });
@@ -159,6 +163,7 @@ export const BackupView: React.FC<BackupViewProps> = ({
   // Handle File Input Change for Restore
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
     setSelectedFile(file);
@@ -193,6 +198,7 @@ export const BackupView: React.FC<BackupViewProps> = ({
         transactions: validationResult.data.transactions,
         kasbon: validationResult.data.kasbon,
         categories: validationResult.data.categories,
+        pelanggan: validationResult.data.pelanggan,
       });
 
       setShowConfirmModal(false);
@@ -334,7 +340,7 @@ export const BackupView: React.FC<BackupViewProps> = ({
               <span>Unduh File Backup JSON</span>
             </button>
             <p className="text-[10px] text-slate-400 text-center mt-2">
-              Nama berkas: backup-warung-rm-YYYY-MM-DD.json
+              Nama berkas: backup-warung-rm-YYYY-MM-DD_HH-mm.json
             </p>
           </div>
         </div>

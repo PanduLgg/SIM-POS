@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Product } from '../types';
 import { formatRupiah, formatDate } from '../utils/formatters';
 import { 
@@ -91,25 +91,40 @@ export const StockView: React.FC<StockViewProps> = ({
 
   const [formError, setFormError] = useState('');
 
-  // Restock form state
+  // Restock form state (pre-fill cost price when opened via Quick Restock from Dashboard)
   const [restockQty, setRestockQty] = useState<number | ''>(10);
-  const [restockNewCostPrice, setRestockNewCostPrice] = useState<number | ''>('');
+  const [restockNewCostPrice, setRestockNewCostPrice] = useState<number | ''>(() =>
+    initialRestockProduct ? (initialRestockProduct.hargaBeli ?? initialRestockProduct.costPrice ?? '') : ''
+  );
 
-  // Filtered products list
+  useEffect(() => {
+    if (initialRestockProduct) {
+      setRestockProduct(initialRestockProduct);
+      setRestockQty(10);
+      setRestockNewCostPrice(initialRestockProduct.hargaBeli ?? initialRestockProduct.costPrice ?? '');
+      setRestockError('');
+    }
+  }, [initialRestockProduct]);
+
+  // Filtered products list (case-insensitive search & nullish-safe minStock)
   const filteredProducts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return products.filter((p) => {
-      const matchCat = selectedCategory === 'Semua' || p.category === selectedCategory;
-      const matchQuery =
-        p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (p.barcode && p.barcode.includes(searchQuery));
+      const cat = p.category || p.idKategori;
+      const matchCat = selectedCategory === 'Semua' || cat === selectedCategory;
+      const nameText = (p.namaBarang || p.name || '').toLowerCase();
+      const codeText = (p.barcode || p.kodeBarang || '').toLowerCase();
+      const matchQuery = !q || nameText.includes(q) || codeText.includes(q);
 
       if (!matchCat || !matchQuery) return false;
 
+      const curStock = p.stok ?? p.stock ?? 0;
+      const minStk = p.batasStokMinimum ?? p.minStock ?? 5;
       if (stockFilter === 'low') {
-        return p.stock > 0 && p.stock <= (p.minStock || 5);
+        return curStock > 0 && curStock <= minStk;
       }
       if (stockFilter === 'out') {
-        return p.stock <= 0;
+        return curStock <= 0;
       }
       return true;
     });
@@ -117,11 +132,15 @@ export const StockView: React.FC<StockViewProps> = ({
 
   // Low stock products count
   const lowStockCount = useMemo(() => {
-    return products.filter((p) => p.stock > 0 && p.stock <= (p.minStock || 5)).length;
+    return products.filter((p) => {
+      const curStock = p.stok ?? p.stock ?? 0;
+      const minStk = p.batasStokMinimum ?? p.minStock ?? 5;
+      return curStock > 0 && curStock <= minStk;
+    }).length;
   }, [products]);
 
   const outOfStockCount = useMemo(() => {
-    return products.filter((p) => p.stock <= 0).length;
+    return products.filter((p) => (p.stok ?? p.stock ?? 0) <= 0).length;
   }, [products]);
 
   // Pagination calculation
@@ -183,14 +202,22 @@ export const StockView: React.FC<StockViewProps> = ({
   };
 
   // Submit Add or Edit Form
-  // Submit Add or Edit Form
   const handleSubmitProduct = (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (
+      formData.costPrice.trim() === '' ||
+      formData.sellPrice.trim() === '' ||
+      formData.stock.trim() === ''
+    ) {
+      setFormError('Semua data barang wajib diisi secara lengkap');
+      return;
+    }
 
     const costNum = Number(formData.costPrice);
     const sellNum = Number(formData.sellPrice);
     const stockNum = Number(formData.stock);
-    const minStockNum = Number(formData.minStock) || 5;
+    const minStockNum = formData.minStock.trim() === '' ? 5 : Number(formData.minStock);
 
     const targetId = editingProduct ? (editingProduct.idBarang || editingProduct.id) : undefined;
     const validation = validateBarang(
@@ -725,7 +752,7 @@ export const StockView: React.FC<StockViewProps> = ({
                   <input
                     type="number"
                     min={0}
-                    step={100}
+                    step={1}
                     placeholder="Modal kulakan..."
                     value={formData.costPrice}
                     onChange={(e) => setFormData({ ...formData, costPrice: e.target.value })}
@@ -741,7 +768,7 @@ export const StockView: React.FC<StockViewProps> = ({
                   <input
                     type="number"
                     min={0}
-                    step={100}
+                    step={1}
                     placeholder="Harga jual..."
                     value={formData.sellPrice}
                     onChange={(e) => setFormData({ ...formData, sellPrice: e.target.value })}
@@ -773,7 +800,7 @@ export const StockView: React.FC<StockViewProps> = ({
                   </label>
                   <input
                     type="number"
-                    min={1}
+                    min={0}
                     value={formData.minStock}
                     onChange={(e) => setFormData({ ...formData, minStock: e.target.value })}
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:border-amber-400 bg-white tabular-nums"
@@ -912,7 +939,7 @@ export const StockView: React.FC<StockViewProps> = ({
                 <input
                   type="number"
                   min={0}
-                  step={100}
+                  step={1}
                   value={restockNewCostPrice}
                   onChange={(e) =>
                     setRestockNewCostPrice(e.target.value === '' ? '' : Number(e.target.value))
@@ -1119,9 +1146,9 @@ export const StockView: React.FC<StockViewProps> = ({
 
       {/* MODAL 5: Daftar Belanja Kulakan Siap Cetak (A4) */}
       {showShoppingListModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-          <div className="bg-white rounded-xl shadow-xl max-w-lg w-full overflow-hidden max-h-[90vh] flex flex-col">
-            <div className="px-5 py-3.5 bg-amber-400 text-slate-900 flex items-center justify-between">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs print:static print:inset-auto print:block print:p-0 print:bg-white">
+          <div className="bg-white rounded-xl shadow-xl max-w-lg w-full overflow-hidden max-h-[90vh] flex flex-col print:max-w-none print:max-h-none print:overflow-visible print:shadow-none print:rounded-none">
+            <div className="px-5 py-3.5 bg-amber-400 text-slate-900 flex items-center justify-between print:hidden">
               <div className="flex items-center gap-2">
                 <Printer className="w-4 h-4" />
                 <h3 className="text-sm font-bold">Daftar Rekomendasi Belanja Kulakan Grosir</h3>
@@ -1134,7 +1161,7 @@ export const StockView: React.FC<StockViewProps> = ({
               </button>
             </div>
 
-            <div id="shopping-list-print" className="p-5 overflow-y-auto flex-1 space-y-3 text-xs">
+            <div id="shopping-list-print" className="p-5 overflow-y-auto flex-1 space-y-3 text-xs print:overflow-visible print:p-0">
               <div className="hidden print:block pb-2 border-b border-slate-300 mb-2">
                 <h2 className="text-base font-bold text-slate-900">WARUNG SEMBAKO RM — Daftar Belanja Kulakan</h2>
                 <p className="text-xs text-slate-600">Dicetak pada: {formatDate(new Date().toISOString())}</p>
@@ -1172,7 +1199,7 @@ export const StockView: React.FC<StockViewProps> = ({
               </div>
             </div>
 
-            <div className="p-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+            <div className="p-4 bg-slate-50 border-t border-slate-200 flex justify-end gap-2 print:hidden">
               <button
                 onClick={() => window.print()}
                 className="px-4 py-2 bg-slate-900 text-amber-400 font-bold rounded-lg text-xs flex items-center gap-1.5 cursor-pointer"

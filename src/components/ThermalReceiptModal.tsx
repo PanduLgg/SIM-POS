@@ -21,13 +21,13 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
     const prevTitle = document.title;
     if (asPdf) {
       document.title = `Struk-${transaction.invoiceNo}`;
+      const restoreTitle = () => {
+        document.title = prevTitle;
+      };
+      window.addEventListener('afterprint', restoreTitle, { once: true });
+      setTimeout(restoreTitle, 3000);
     }
     window.print();
-    if (asPdf) {
-      setTimeout(() => {
-        document.title = prevTitle;
-      }, 500);
-    }
   };
 
   const getPlainTextReceipt = () => {
@@ -97,10 +97,10 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-      <div className="bg-white rounded-xl shadow-2xl max-w-md w-full overflow-hidden flex flex-col max-h-[92vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs print:static print:inset-auto print:block print:p-0 print:bg-white">
+      <div className="bg-white rounded-xl shadow-2xl max-w-md w-full overflow-hidden flex flex-col max-h-[92vh] print:max-w-none print:max-h-none print:overflow-visible print:shadow-none print:rounded-none">
         {/* Modal Header */}
-        <div className="px-5 py-3.5 bg-slate-100 border-b border-slate-200 flex items-center justify-between gap-2">
+        <div className="px-5 py-3.5 bg-slate-100 border-b border-slate-200 flex items-center justify-between gap-2 print:hidden">
           <div className="flex items-center gap-2">
             <Printer className="w-4 h-4 text-slate-700" />
             <h3 className="text-sm font-semibold text-slate-900">
@@ -138,7 +138,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
         </div>
 
         {/* Thermal Receipt Paper Card (styled as 58mm/80mm thermal receipt) */}
-        <div className="p-6 overflow-y-auto flex-1 bg-slate-50 flex justify-center">
+        <div className="p-6 overflow-y-auto flex-1 bg-slate-50 flex justify-center print:p-0 print:overflow-visible print:bg-white print:block">
           <div
             id="thermal-receipt-print"
             data-paper={paperSize}
@@ -238,7 +238,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
         </div>
 
         {/* Action Buttons */}
-        <div className="p-4 bg-white border-t border-slate-200 flex flex-wrap gap-2 justify-end">
+        <div className="p-4 bg-white border-t border-slate-200 flex flex-wrap gap-2 justify-end print:hidden">
           <button
             onClick={handleCopyText}
             className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"

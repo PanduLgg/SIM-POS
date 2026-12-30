@@ -1,5 +1,6 @@
 import { Barang, Kategori, Transaksi, Kasbon, Pelanggan, Pengguna } from '../types';
 import { KNOWN_HASHES } from '../utils/auth';
+import { getLocalDateString } from '../utils/formatters';
 
 // 1. Initial Users (Pengguna) with SHA-256 Hashed Passwords
 export const INITIAL_USERS: Pengguna[] = [
@@ -383,8 +384,8 @@ export const INITIAL_PRODUCTS: Barang[] = [
   },
 ];
 
-// Helper for dates
-const today = new Date().toISOString().split('T')[0];
+// Helper for local WIB dates (avoids UTC yesterday shift between 00:00-06:59 WIB)
+const today = getLocalDateString();
 
 // 5. Initial Transactions (Transaksi) with DetailTransaksi containing snapshot hargaBeli
 export const INITIAL_TRANSACTIONS: Transaksi[] = [

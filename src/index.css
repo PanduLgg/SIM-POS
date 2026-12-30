@@ -25,6 +25,18 @@ table,
 
 /* Print styling for POS thermal receipts (58mm default / 80mm) & shopping list */
 @media print {
+  @page {
+    margin: 0;
+  }
+  html,
+  body {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: white !important;
+  }
   body * {
     visibility: hidden;
   }
@@ -35,32 +47,39 @@ table,
     visibility: visible;
   }
   #thermal-receipt-print {
-    position: absolute;
+    position: fixed;
     left: 0;
     top: 0;
     width: 58mm !important;
+    max-width: 58mm !important;
     padding: 3mm !important;
+    margin: 0 !important;
     background: white !important;
     color: black !important;
     font-family: monospace !important;
     font-size: 11px !important;
     box-shadow: none !important;
     border: none !important;
+    overflow: visible !important;
   }
   #thermal-receipt-print[data-paper="80mm"] {
     width: 80mm !important;
+    max-width: 80mm !important;
     padding: 5mm !important;
     font-size: 12px !important;
   }
   #shopping-list-print {
-    position: absolute;
+    position: fixed;
     left: 0;
     top: 0;
     width: 100% !important;
+    max-width: none !important;
     padding: 12mm !important;
+    margin: 0 !important;
     background: white !important;
     color: black !important;
     box-shadow: none !important;
     border: none !important;
+    overflow: visible !important;
   }
 }

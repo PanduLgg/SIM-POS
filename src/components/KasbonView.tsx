@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Kasbon, Pelanggan, UserSession } from '../types';
-import { formatRupiah, formatDate, getLocalDateString } from '../utils/formatters';
+import { formatRupiah, formatDate, getLocalDateString, toLocalDateKey } from '../utils/formatters';
 import { validateKasbonPayment, validateKasbonCreation } from '../utils/srsValidators';
 import { 
   BookOpen, 
@@ -113,9 +113,15 @@ export const KasbonView: React.FC<KasbonViewProps> = ({
     [unpaidList]
   );
 
+  // Total paid includes both fully settled kasbon AND partial installments already collected
   const totalPaidAmount = useMemo(
-    () => paidList.reduce((acc, curr) => acc + (curr.jumlahKasbon ?? curr.totalDebt ?? 0), 0),
-    [paidList]
+    () =>
+      kasbonList.reduce((acc, curr) => {
+        const principal = curr.jumlahKasbon ?? curr.totalDebt ?? 0;
+        const sisa = curr.status === 'LUNAS' ? 0 : (curr.sisaPiutang ?? principal);
+        return acc + Math.max(0, principal - sisa);
+      }, 0),
+    [kasbonList]
   );
 
   // Filtered List
@@ -357,31 +363,10 @@ export const KasbonView: React.FC<KasbonViewProps> = ({
           const sisa = k.sisaPiutang ?? k.totalDebt ?? 0;
           const totalAwal = k.jumlahKasbon ?? k.totalDebt ?? sisa;
           const isLunas = k.status === 'LUNAS' || sisa <= 0;
-          const isOverdue = !isLunas && new Date(k.dueDate).getTime() < new Date().setHours(0, 0, 0, 0);
+          const dueDateKey = k.dueDate ? toLocalDateKey(k.dueDate) : '';
+          const isOverdue = !isLunas && Boolean(dueDateKey) && dueDateKey < getLocalDateString();
           const history = k.riwayatPembayaran || [];
           const isHistoryExpanded = !!expandedHistoryIds[kId];
-
-          // Handle Save Pelanggan (SRS Class Diagram: Pelanggan.tambah & Pelanggan.ubah)
-  const handleSubmitPelanggan = (e: React.FormEvent) => {
-    e.preventDefault();
-    setPelangganError('');
-    const nama = pelangganForm.namaPelanggan.trim();
-    if (!nama) {
-      setPelangganError('Nama pelanggan wajib diisi.');
-      return;
-    }
-    if (!onSavePelanggan) return;
-
-    const payload: Pelanggan = {
-      idPelanggan: editingPelanggan ? editingPelanggan.idPelanggan : `pel-${Date.now()}`,
-      namaPelanggan: nama,
-      noHP: pelangganForm.noHP.trim() || '-',
-      alamat: pelangganForm.alamat.trim() || 'Griya Cipeucang Indah',
-    };
-    onSavePelanggan(payload, !!editingPelanggan);
-    setEditingPelanggan(null);
-    setPelangganForm({ namaPelanggan: '', noHP: '', alamat: '' });
-  };
 
   return (
             <div
@@ -690,12 +675,33 @@ export const KasbonView: React.FC<KasbonViewProps> = ({
                 </label>
                 <input
                   type="text"
+                  list="pelanggan-kasbon-list"
                   placeholder="Contoh: Bu Hj. Marni / Pak Joko"
                   value={formData.customerName}
-                  onChange={(e) => setFormData({ ...formData, customerName: e.target.value })}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const matched = pelangganList.find(
+                      (p) => p.namaPelanggan.trim().toLowerCase() === val.trim().toLowerCase()
+                    );
+                    setFormData({
+                      ...formData,
+                      customerName: val,
+                      ...(matched
+                        ? {
+                            phone: matched.noHP && matched.noHP !== '-' ? matched.noHP : formData.phone,
+                            address: matched.alamat || formData.address,
+                          }
+                        : {}),
+                    });
+                  }}
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:border-amber-400 bg-white"
                   required
                 />
+                <datalist id="pelanggan-kasbon-list">
+                  {pelangganList.map((p) => (
+                    <option key={p.idPelanggan} value={p.namaPelanggan} />
+                  ))}
+                </datalist>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -760,7 +766,7 @@ export const KasbonView: React.FC<KasbonViewProps> = ({
                 <input
                   type="number"
                   min={1}
-                  step={500}
+                  step={1}
                   placeholder="0"
                   value={formData.totalDebt}
                   onChange={(e) => setFormData({ ...formData, totalDebt: e.target.value })}

@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { Product, CartItem, Transaction, Kasbon, UserSession } from '../types';
+import { Product, CartItem, Transaction, Kasbon, Pelanggan, UserSession } from '../types';
 import { formatRupiah, generateInvoiceNo, getLocalDateString } from '../utils/formatters';
 import { 
   calculateCartTotals, 
@@ -37,6 +37,7 @@ interface PosViewProps {
   ) => void;
   existingKasbonCustomers?: string[];
   kasbonList?: Kasbon[];
+  pelangganList?: Pelanggan[];
   transactions?: Transaction[];
   currentUser?: UserSession | null;
 }
@@ -47,6 +48,7 @@ export const PosView: React.FC<PosViewProps> = ({
   onCompleteSale,
   existingKasbonCustomers = [],
   kasbonList = [],
+  pelangganList = [],
   transactions = [],
   currentUser,
 }) => {
@@ -128,7 +130,29 @@ export const PosView: React.FC<PosViewProps> = ({
       }
     });
 
-    // 2. From Transactions
+    // 2. From Pelanggan directory (SRS Class Diagram: Pelanggan)
+    (pelangganList || []).forEach((pel) => {
+      const name = (pel.namaPelanggan || '').trim();
+      if (!name) return;
+      const key = name.toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, {
+          name,
+          idPelanggan: pel.idPelanggan,
+          phone: pel.noHP && pel.noHP !== '-' ? pel.noHP : '',
+          address: pel.alamat && pel.alamat !== '-' ? pel.alamat : '',
+          activeDebt: 0,
+          hasActiveKasbon: false,
+        });
+      } else {
+        const existing = map.get(key)!;
+        if (!existing.idPelanggan) existing.idPelanggan = pel.idPelanggan;
+        if (!existing.phone && pel.noHP && pel.noHP !== '-') existing.phone = pel.noHP;
+        if (!existing.address && pel.alamat && pel.alamat !== '-') existing.address = pel.alamat;
+      }
+    });
+
+    // 3. From Transactions
     (transactions || []).forEach((t) => {
       const name = (t.customerName || t.namaPelanggan || '').trim();
       if (!name || name.toLowerCase() === 'pelanggan umum') return;
@@ -146,7 +170,7 @@ export const PosView: React.FC<PosViewProps> = ({
     });
 
     return Array.from(map.values());
-  }, [kasbonList, transactions]);
+  }, [kasbonList, pelangganList, transactions]);
 
   // Filtered suggestions based on typed input
   const filteredSuggestions = useMemo(() => {
@@ -166,14 +190,15 @@ export const PosView: React.FC<PosViewProps> = ({
     return customerSuggestions.find((c) => c.name.toLowerCase() === q) || null;
   }, [customerSuggestions, customerName]);
 
-  // Filtered Products
+  // Filtered Products (case-insensitive name & barcode/kodeBarang search)
   const filteredProducts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return products.filter((p) => {
       const matchCategory =
-        selectedCategory === 'Semua' || p.category === selectedCategory;
-      const matchSearch =
-        p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (p.barcode && p.barcode.includes(searchQuery));
+        selectedCategory === 'Semua' || (p.category || p.idKategori) === selectedCategory;
+      const nameText = (p.namaBarang || p.name || '').toLowerCase();
+      const codeText = (p.barcode || p.kodeBarang || '').toLowerCase();
+      const matchSearch = !q || nameText.includes(q) || codeText.includes(q);
       return matchCategory && matchSearch;
     });
   }, [products, selectedCategory, searchQuery]);
@@ -302,10 +327,24 @@ export const PosView: React.FC<PosViewProps> = ({
     setIsComboboxOpen(false);
   };
 
-  // Process Transaction (UT-12, UT-15)
+  // Process Transaction (UT-12, UT-13, UT-15)
   const handleSubmitTransaction = (e: React.FormEvent) => {
     e.preventDefault();
     if (cart.length === 0) return;
+
+    // 0. Re-validate cart quantities against latest live stock before checkout
+    for (const item of cart) {
+      const itemId = item.product.idBarang || item.product.id;
+      const latestProd = products.find((p) => (p.idBarang || p.id) === itemId);
+      const latestStock = latestProd ? (latestProd.stok ?? latestProd.stock ?? 0) : 0;
+      const stockCheck = validateCartStock(item.quantity, latestStock);
+      if (!stockCheck.valid) {
+        triggerPosAlert(
+          `${item.product.namaBarang || item.product.name}: ${stockCheck.error || `Stok tersisa ${latestStock}`}`
+        );
+        return;
+      }
+    }
 
     const trimmedCustomer = customerName.trim();
     let computedChange = 0;
@@ -420,10 +459,11 @@ export const PosView: React.FC<PosViewProps> = ({
 
       if (existingUnpaidKasbon) {
         // Scenario 2: Merge with existing running kasbon debt
+        const newPrincipal = (existingUnpaidKasbon.jumlahKasbon ?? existingUnpaidKasbon.totalDebt ?? 0) + totalAmount;
         kasbonRecordToSync = {
           ...existingUnpaidKasbon,
-          jumlahKasbon: (existingUnpaidKasbon.jumlahKasbon ?? existingUnpaidKasbon.totalDebt ?? 0) + totalAmount,
-          totalDebt: (existingUnpaidKasbon.totalDebt ?? existingUnpaidKasbon.jumlahKasbon ?? 0) + totalAmount,
+          jumlahKasbon: newPrincipal,
+          totalDebt: newPrincipal,
           sisaPiutang: (existingUnpaidKasbon.sisaPiutang ?? existingUnpaidKasbon.totalDebt ?? 0) + totalAmount,
           itemsSummary: existingUnpaidKasbon.itemsSummary
             ? `${existingUnpaidKasbon.itemsSummary}; ${itemsSummary}`
@@ -435,9 +475,10 @@ export const PosView: React.FC<PosViewProps> = ({
         };
       } else {
         // Scenario 3: Create new kasbon document for new/settled customer
+        const newKasbonId = `ksb-${Date.now()}`;
         kasbonRecordToSync = {
-          idKasbon: `ksb-${Date.now()}`,
-          id: `ksb-${Date.now()}`,
+          idKasbon: newKasbonId,
+          id: newKasbonId,
           idPelanggan: matchedCustomer?.idPelanggan || `pel-${Date.now()}`,
           namaPelanggan: finalCustomerName,
           customerName: finalCustomerName,
@@ -859,7 +900,7 @@ export const PosView: React.FC<PosViewProps> = ({
                   <input
                     type="number"
                     min={0}
-                    step={500}
+                    step={1}
                     placeholder="0"
                     value={cashReceived}
                     onChange={(e) =>

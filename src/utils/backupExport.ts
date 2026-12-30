@@ -1,4 +1,5 @@
-import { Barang, Transaksi, Kasbon, UserSession } from '../types';
+import { Barang, Transaksi, Kasbon, Pelanggan, UserSession } from '../types';
+import { formatDate, formatDateTime, resolveCashierName } from './formatters';
 
 // Helper to format date strings for filenames (YYYY-MM-DD_HH-mm)
 export function getFormattedTimestamp(date: Date = new Date()): string {
@@ -41,11 +42,13 @@ export interface BackupPayload {
   transactions: Transaksi[];
   kasbon: Kasbon[];
   categories: string[];
+  pelanggan?: Pelanggan[];
   currentUser: UserSession;
   isCloudConnected: boolean;
 }
 
 export function exportDatabaseToJSON(payload: BackupPayload): string {
+  const pelanggan = payload.pelanggan ?? [];
   const exportObject = {
     app: 'SIM-POS Warung RM',
     version: '1.0',
@@ -58,12 +61,14 @@ export function exportDatabaseToJSON(payload: BackupPayload): string {
       transactions: payload.transactions.length,
       kasbon: payload.kasbon.length,
       categories: payload.categories.length,
+      pelanggan: pelanggan.length,
     },
     data: {
       products: payload.products,
       categories: payload.categories,
       transactions: payload.transactions,
       kasbon: payload.kasbon,
+      pelanggan,
     },
   };
 
@@ -129,10 +134,8 @@ export function exportTransactionsCSV(transactions: Transaksi[], includeProfit: 
       .map((item) => `${item.namaBarang || item.name} (${item.jumlah ?? item.qty}x)`)
       .join('; ');
 
-    const dateFormatted = new Date(t.tanggalTransaksi || t.date).toLocaleString('id-ID', {
-      dateStyle: 'medium',
-      timeStyle: 'short',
-    });
+    const dateFormatted = formatDateTime(t.tanggalTransaksi || t.date || '');
+    const cashierDisplay = resolveCashierName(t.idPengguna);
 
     if (includeProfit) {
       return [
@@ -140,7 +143,7 @@ export function exportTransactionsCSV(transactions: Transaksi[], includeProfit: 
         dateFormatted,
         t.metodePembayaran || t.paymentMethod,
         t.customerName || t.namaPelanggan || 'Pelanggan Umum',
-        t.idPengguna || 'Kasir',
+        cashierDisplay,
         totalItemQty,
         t.totalHarga ?? t.totalAmount ?? 0,
         t.totalCost ?? 0,
@@ -154,7 +157,7 @@ export function exportTransactionsCSV(transactions: Transaksi[], includeProfit: 
       dateFormatted,
       t.metodePembayaran || t.paymentMethod,
       t.customerName || t.namaPelanggan || 'Pelanggan Umum',
-      t.idPengguna || 'Kasir',
+      cashierDisplay,
       totalItemQty,
       t.totalHarga ?? t.totalAmount ?? 0,
       itemSummary,
@@ -244,9 +247,7 @@ export function exportKasbonCSV(kasbons: Kasbon[]): string {
   ];
 
   const rows = kasbons.map((k) => {
-    const dateFormatted = new Date(k.tanggalKasbon || k.createdAt).toLocaleDateString('id-ID', {
-      dateStyle: 'medium',
-    });
+    const dateFormatted = formatDate(k.tanggalKasbon || k.createdAt || '');
     const installmentsCount = (k.riwayatPembayaran || []).length;
     const statusText = k.status === 'LUNAS' || (k.sisaPiutang ?? k.totalDebt ?? 0) === 0 ? 'LUNAS' : 'BELUM LUNAS';
 
@@ -282,30 +283,98 @@ export interface ValidationResult {
     transactions: number;
     kasbon: number;
     categories: number;
+    pelanggan?: number;
   };
   data?: {
     products: Barang[];
     transactions: Transaksi[];
     kasbon: Kasbon[];
     categories: string[];
+    pelanggan?: Pelanggan[];
   };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 export function validateBackupJSON(fileContent: string): ValidationResult {
   try {
     const parsed = JSON.parse(fileContent);
 
-    if (!parsed || typeof parsed !== 'object') {
+    if (!isRecord(parsed)) {
       return { isValid: false, error: 'File bukan format JSON yang valid.' };
     }
 
     // Support both direct structure and wrapped under "data"
-    const dataObj = parsed.data || parsed;
+    const dataObj = isRecord(parsed.data) ? parsed.data : parsed;
 
-    const products = Array.isArray(dataObj.products) ? dataObj.products : [];
-    const transactions = Array.isArray(dataObj.transactions) ? dataObj.transactions : [];
-    const kasbon = Array.isArray(dataObj.kasbon) ? dataObj.kasbon : [];
-    const categories = Array.isArray(dataObj.categories) ? dataObj.categories : [];
+    const rawProducts = Array.isArray(dataObj.products) ? dataObj.products : [];
+    const rawTransactions = Array.isArray(dataObj.transactions) ? dataObj.transactions : [];
+    const rawKasbon = Array.isArray(dataObj.kasbon) ? dataObj.kasbon : [];
+    const rawCategories = Array.isArray(dataObj.categories) ? dataObj.categories : [];
+    const rawPelanggan = Array.isArray(dataObj.pelanggan) ? dataObj.pelanggan : [];
+
+    // Strict schema checks to prevent corrupted payloads from crashing the UI
+    for (const item of rawProducts) {
+      if (
+        !isRecord(item) ||
+        (typeof item.namaBarang !== 'string' && typeof item.name !== 'string') ||
+        !String(item.namaBarang || item.name || '').trim()
+      ) {
+        return {
+          isValid: false,
+          error: 'Struktur data produk pada file backup tidak valid atau korup (nama barang kosong).',
+        };
+      }
+    }
+
+    for (const item of rawTransactions) {
+      if (
+        !isRecord(item) ||
+        (!item.idTransaksi && !item.id && !item.invoiceNo) ||
+        (!Array.isArray(item.details) && !Array.isArray(item.items))
+      ) {
+        return {
+          isValid: false,
+          error: 'Struktur data transaksi pada file backup tidak valid atau korup.',
+        };
+      }
+    }
+
+    for (const item of rawKasbon) {
+      if (
+        !isRecord(item) ||
+        (typeof item.namaPelanggan !== 'string' && typeof item.customerName !== 'string') ||
+        !String(item.namaPelanggan || item.customerName || '').trim()
+      ) {
+        return {
+          isValid: false,
+          error: 'Struktur data kasbon pada file backup tidak valid atau korup.',
+        };
+      }
+    }
+
+    for (const item of rawPelanggan) {
+      if (
+        !isRecord(item) ||
+        typeof item.namaPelanggan !== 'string' ||
+        !item.namaPelanggan.trim()
+      ) {
+        return {
+          isValid: false,
+          error: 'Struktur data pelanggan pada file backup tidak valid atau korup.',
+        };
+      }
+    }
+
+    const products = rawProducts as Barang[];
+    const transactions = rawTransactions as Transaksi[];
+    const kasbon = rawKasbon as Kasbon[];
+    const categories = rawCategories.filter(
+      (c): c is string => typeof c === 'string' && c.trim().length > 0 && c.trim() !== 'Semua'
+    );
+    const pelanggan = rawPelanggan as Pelanggan[];
 
     if (products.length === 0 && transactions.length === 0 && kasbon.length === 0) {
       return {
@@ -321,12 +390,14 @@ export function validateBackupJSON(fileContent: string): ValidationResult {
         transactions: transactions.length,
         kasbon: kasbon.length,
         categories: categories.length,
+        pelanggan: pelanggan.length,
       },
       data: {
         products,
         transactions,
         kasbon,
         categories,
+        pelanggan,
       },
     };
   } catch (err) {

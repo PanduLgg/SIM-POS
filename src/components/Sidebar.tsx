@@ -130,7 +130,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Sidebar Container */}
       <aside
-        className={`fixed top-0 bottom-0 left-0 z-50 w-64 bg-amber-400 border-r border-amber-500/50 text-slate-900 flex flex-col justify-between shadow-xl lg:shadow-none transition-transform duration-300 ease-in-out select-none ${
+        className={`fixed top-0 bottom-0 left-0 z-50 w-64 bg-amber-400 border-r border-amber-500/50 text-slate-900 flex flex-col justify-between shadow-xl lg:shadow-none transition-transform duration-300 ease-in-out select-none print:hidden ${
           isOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >

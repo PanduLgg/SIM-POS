@@ -9,8 +9,10 @@ export function formatRupiah(amount: number): string {
 }
 
 export function formatDate(dateStr: string): string {
+  if (!dateStr || !dateStr.trim()) return '-';
   try {
     const d = new Date(dateStr);
+    if (isNaN(d.getTime())) return dateStr;
     return new Intl.DateTimeFormat('id-ID', {
       day: 'numeric',
       month: 'short',
@@ -22,8 +24,10 @@ export function formatDate(dateStr: string): string {
 }
 
 export function formatDateTime(dateStr: string): string {
+  if (!dateStr || !dateStr.trim()) return '-';
   try {
     const d = new Date(dateStr);
+    if (isNaN(d.getTime())) return dateStr;
     return new Intl.DateTimeFormat('id-ID', {
       day: 'numeric',
       month: 'short',
